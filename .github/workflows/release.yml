@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package-linux-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install packaging tools (cargo-deb, cargo-generate-rpm)
+        run: cargo install --locked cargo-deb cargo-generate-rpm
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Build .deb package
+        run: cargo deb --no-build
+
+      - name: Build .rpm package
+        run: cargo generate-rpm
+
+      - name: Create .tar.gz archive & SHA256SUMS
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="pulsehud-${VERSION}-x86_64-unknown-linux-gnu"
+          mkdir -p "dist/${STAGE}"
+          cp target/release/pulsehud "dist/${STAGE}/"
+          cp config.example.toml README.md LICENSE "dist/${STAGE}/"
+          cp packaging/systemd/pulsehud.service "dist/${STAGE}/"
+          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          cp target/debian/*.deb dist/
+          cp target/generate-rpm/*.rpm dist/
+          (cd dist && sha256sum *.tar.gz *.deb *.rpm > SHA256SUMS)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/SHA256SUMS

@@ -1,0 +1,21 @@
+[Unit]
+Description=PulseHUD Wayland System Monitor HUD
+After=graphical-session.target plasma-kwin_wayland.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pulsehud
+Restart=on-failure
+RestartSec=2
+
+# Hardening & resource limits
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.config/pulsehud
+MemoryMax=128M
+CPUQuota=15%
+
+[Install]
+WantedBy=graphical-session.target

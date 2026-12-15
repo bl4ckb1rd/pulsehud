@@ -1,0 +1,54 @@
+# pulsehud configuration
+# Copy to ~/.config/pulsehud/config.toml — edits hot-reload automatically.
+
+[window]
+width = 344
+margin_top = 44
+margin_right = 20
+margin_bottom = 20
+margin_left = 20
+# "top-right" | "top-left" | "bottom-right" | "bottom-left"
+anchor = "top-right"
+# "bottom" (above wallpaper, below windows) | "background" | "top" | "overlay"
+layer = "bottom"
+# "all" (every display) | "focused" | comma-separated output names (e.g. "DP-1,eDP-1")
+outputs = "all"
+click_through = true
+blur = true
+tray = true
+refresh_ms = 1000
+# Optional HiDPI override (commented out = auto from compositor)
+# scale = 1.0
+
+[theme]
+card_bg = "#0f141cc4"
+card_border = "#ffffff1e"
+track_bg = "#ffffff14"
+pill_bg = "#ffffff0e"
+text_primary = "#edf2fa"
+text_muted = "#8c9bb3"
+accent_cpu = "#38bdf8"
+accent_gpu = "#a78bfa"
+accent_ram = "#34d399"
+accent_net_down = "#38bdf8"
+accent_net_up = "#f472b6"
+warn = "#f59e0b"
+crit = "#fb7185"
+font_sans = "Noto Sans"
+font_mono = "JetBrains Mono"
+card_radius = 14.0
+card_gap = 10.0
+
+[modules]
+header = true
+cpu = true
+gpu = true
+memory = true
+disks = true
+thermals_fans = true
+network = true
+top_processes = true
+top_processes_count = 4
+disk_mounts = ["/", "/home"]
+# Leave commented to auto-detect active default-route interface
+# net_interface = "wlp194s0"

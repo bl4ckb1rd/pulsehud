@@ -1,0 +1,432 @@
+use anyhow::{Context, Result};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub window: WindowConfig,
+    pub theme: ThemeConfig,
+    pub modules: ModulesConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowConfig {
+    pub width: u32,
+    pub margin_top: i32,
+    pub margin_right: i32,
+    pub margin_bottom: i32,
+    pub margin_left: i32,
+    /// One of: "top-right", "top-left", "bottom-right", "bottom-left"
+    pub anchor: String,
+    /// One of: "bottom", "background", "top", "overlay"
+    pub layer: String,
+    /// "all" (every connected monitor), "focused", or comma-separated output names (e.g. "DP-1,eDP-1")
+    pub outputs: String,
+    pub click_through: bool,
+    pub blur: bool,
+    pub tray: bool,
+    pub refresh_ms: u64,
+    /// Optional explicit scale override (None = follow compositor scale)
+    pub scale: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeConfig {
+    pub card_bg: String,
+    pub card_border: String,
+    pub track_bg: String,
+    pub pill_bg: String,
+    pub text_primary: String,
+    pub text_muted: String,
+    pub accent_cpu: String,
+    pub accent_gpu: String,
+    pub accent_ram: String,
+    pub accent_net_down: String,
+    pub accent_net_up: String,
+    pub warn: String,
+    pub crit: String,
+    pub font_sans: String,
+    pub font_mono: String,
+    pub card_radius: f32,
+    pub card_gap: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModulesConfig {
+    pub header: bool,
+    pub cpu: bool,
+    pub gpu: bool,
+    pub memory: bool,
+    pub disks: bool,
+    pub thermals_fans: bool,
+    pub network: bool,
+    pub top_processes: bool,
+    pub top_processes_count: usize,
+    pub disk_mounts: Vec<String>,
+    pub net_interface: Option<String>,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            width: 344,
+            margin_top: 44,
+            margin_right: 20,
+            margin_bottom: 20,
+            margin_left: 20,
+            anchor: "top-right".into(),
+            layer: "bottom".into(),
+            outputs: "all".into(),
+            click_through: true,
+            blur: true,
+            tray: true,
+            refresh_ms: 1000,
+            scale: None,
+        }
+    }
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            card_bg: "#0f141cc4".into(),
+            card_border: "#ffffff1e".into(),
+            track_bg: "#ffffff14".into(),
+            pill_bg: "#ffffff0e".into(),
+            text_primary: "#edf2fa".into(),
+            text_muted: "#8c9bb3".into(),
+            accent_cpu: "#38bdf8".into(),
+            accent_gpu: "#a78bfa".into(),
+            accent_ram: "#34d399".into(),
+            accent_net_down: "#38bdf8".into(),
+            accent_net_up: "#f472b6".into(),
+            warn: "#f59e0b".into(),
+            crit: "#fb7185".into(),
+            font_sans: "Noto Sans".into(),
+            font_mono: "JetBrains Mono".into(),
+            card_radius: 14.0,
+            card_gap: 10.0,
+        }
+    }
+}
+
+impl Default for ModulesConfig {
+    fn default() -> Self {
+        Self {
+            header: true,
+            cpu: true,
+            gpu: true,
+            memory: true,
+            disks: true,
+            thermals_fans: true,
+            network: true,
+            top_processes: true,
+            top_processes_count: 4,
+            disk_mounts: vec!["/".into(), "/home".into()],
+            net_interface: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn default_path() -> PathBuf {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("pulsehud").join("config.toml");
+            }
+        }
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home)
+            .join(".config")
+            .join("pulsehud")
+            .join("config.toml")
+    }
+
+    pub fn load_or_default(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read config at {}", path.display()))?;
+        let mut cfg: Config = toml::from_str(&raw)
+            .with_context(|| format!("failed to parse TOML at {}", path.display()))?;
+        cfg.sanitize();
+        Ok(cfg)
+    }
+
+    /// Clamps user-supplied numeric values to safe bounds so malformed configs
+    /// cannot cause excessive memory allocation or rendering panics.
+    pub fn sanitize(&mut self) {
+        self.window.width = self.window.width.clamp(220, 800);
+        self.window.margin_top = self.window.margin_top.clamp(-100, 1000);
+        self.window.margin_right = self.window.margin_right.clamp(-100, 1000);
+        self.window.margin_bottom = self.window.margin_bottom.clamp(-100, 1000);
+        self.window.margin_left = self.window.margin_left.clamp(-100, 1000);
+        self.window.refresh_ms = self.window.refresh_ms.clamp(200, 60_000);
+        if let Some(ref mut s) = self.window.scale {
+            if !s.is_finite() {
+                *s = 1.0;
+            }
+            *s = s.clamp(0.5, 4.0);
+        }
+        if !self.theme.card_radius.is_finite() {
+            self.theme.card_radius = 14.0;
+        }
+        self.theme.card_radius = self.theme.card_radius.clamp(0.0, 32.0);
+        if !self.theme.card_gap.is_finite() {
+            self.theme.card_gap = 10.0;
+        }
+        self.theme.card_gap = self.theme.card_gap.clamp(0.0, 40.0);
+        self.modules.top_processes_count = self.modules.top_processes_count.clamp(1, 20);
+        if self.modules.disk_mounts.len() > 16 {
+            self.modules.disk_mounts.truncate(16);
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create config dir {}", parent.display()))?;
+        }
+        let content = toml::to_string_pretty(self).context("failed to serialize config")?;
+        // Atomic write with exclusive creation (O_CREAT|O_EXCL, 0600) to prevent symlink/TOCTOU races
+        let pid = std::process::id();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("config.toml");
+        let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{nanos}.tmp"));
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)
+            .with_context(|| format!("failed to create temp config at {}", tmp_path.display()))?;
+        f.write_all(content.as_bytes())
+            .with_context(|| format!("failed to write temp config to {}", tmp_path.display()))?;
+        f.sync_all().ok();
+        drop(f);
+        std::fs::rename(&tmp_path, path)
+            .with_context(|| format!("failed to atomically replace {}", path.display()))?;
+        Ok(())
+    }
+}
+
+impl ThemeConfig {
+    pub fn preset(name: &str) -> Self {
+        match name {
+            "nord" => Self {
+                card_bg: "#242933cc".into(),
+                card_border: "#d8dee926".into(),
+                track_bg: "#d8dee918".into(),
+                pill_bg: "#d8dee910".into(),
+                text_primary: "#eceff4".into(),
+                text_muted: "#9aa5b8".into(),
+                accent_cpu: "#88c0d0".into(),
+                accent_gpu: "#b48ead".into(),
+                accent_ram: "#a3be8c".into(),
+                accent_net_down: "#81a1c1".into(),
+                accent_net_up: "#d08770".into(),
+                warn: "#ebcb8b".into(),
+                crit: "#bf616a".into(),
+                ..Self::default()
+            },
+            "catppuccin" => Self {
+                card_bg: "#181825cc".into(),
+                card_border: "#cdd6f41e".into(),
+                track_bg: "#cdd6f414".into(),
+                pill_bg: "#cdd6f40e".into(),
+                text_primary: "#cdd6f4".into(),
+                text_muted: "#9399b2".into(),
+                accent_cpu: "#89dceb".into(),
+                accent_gpu: "#cba6f7".into(),
+                accent_ram: "#a6e3a1".into(),
+                accent_net_down: "#89b4fa".into(),
+                accent_net_up: "#f5c2e7".into(),
+                warn: "#f9e2af".into(),
+                crit: "#f38ba8".into(),
+                ..Self::default()
+            },
+            "minimal" => Self {
+                card_bg: "#0a0e1466".into(),
+                card_border: "#ffffff12".into(),
+                track_bg: "#ffffff12".into(),
+                pill_bg: "#ffffff0a".into(),
+                ..Self::default()
+            },
+            _ => Self::default(), // "obsidian"
+        }
+    }
+
+    pub fn set_card_opacity(&mut self, alpha: u8) {
+        let [r, g, b, _] = parse_hex_color(&self.card_bg);
+        self.card_bg = format!("#{r:02x}{g:02x}{b:02x}{alpha:02x}");
+    }
+
+    pub fn card_opacity(&self) -> u8 {
+        parse_hex_color(&self.card_bg)[3]
+    }
+
+    pub fn detected_preset_index(&self) -> Option<usize> {
+        let rgb = &parse_hex_color(&self.card_bg)[..3];
+        let presets = ["obsidian", "nord", "catppuccin", "minimal"];
+        presets.iter().position(|name| {
+            let p = Self::preset(name);
+            &parse_hex_color(&p.card_bg)[..3] == rgb
+        })
+    }
+}
+
+pub struct ConfigWatcher {
+    _watcher: Option<RecommendedWatcher>,
+    dirty: Arc<AtomicBool>,
+    path: PathBuf,
+}
+
+impl ConfigWatcher {
+    pub fn new(path: PathBuf) -> Self {
+        let dirty = Arc::new(AtomicBool::new(false));
+        let dirty_clone = dirty.clone();
+        let watch_target = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let file_name = path.file_name().map(|s| s.to_os_string());
+
+        let watcher = if watch_target.exists() {
+            let mut w = notify::recommended_watcher(move |res: notify::Result<Event>| {
+                if let Ok(ev) = res {
+                    // Ignore read/open/close access events so reading config.toml never triggers a reload loop
+                    let is_write = matches!(ev.kind, EventKind::Modify(_) | EventKind::Create(_));
+                    if !is_write {
+                        return;
+                    }
+                    let matches = match &file_name {
+                        Some(name) => ev.paths.iter().any(|p| p.file_name() == Some(name)),
+                        None => true,
+                    };
+                    if matches {
+                        dirty_clone.store(true, Ordering::Relaxed);
+                    }
+                }
+            })
+            .ok();
+            if let Some(ref mut watcher) = w {
+                let _ = watcher.watch(&watch_target, RecursiveMode::NonRecursive);
+            }
+            w
+        } else {
+            None
+        };
+
+        Self {
+            _watcher: watcher,
+            dirty,
+            path,
+        }
+    }
+
+    pub fn take_reloaded(&self) -> Option<Config> {
+        if self.dirty.swap(false, Ordering::Relaxed) {
+            match Config::load_or_default(&self.path) {
+                Ok(cfg) => return Some(cfg),
+                Err(e) => eprintln!("[pulsehud] config reload error: {e:#}"),
+            }
+        }
+        None
+    }
+}
+
+/// Parses `#RRGGBB` or `#RRGGBBAA` into `[r, g, b, a]`.
+pub fn parse_hex_color(hex: &str) -> [u8; 4] {
+    let s = hex.trim().trim_start_matches('#');
+    if !s.is_ascii() {
+        return [255, 255, 255, 255];
+    }
+    let bytes = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok();
+    match s.len() {
+        6 => {
+            if let (Some(r), Some(g), Some(b)) = (bytes(0), bytes(2), bytes(4)) {
+                return [r, g, b, 255];
+            }
+        }
+        8 => {
+            if let (Some(r), Some(g), Some(b), Some(a)) = (bytes(0), bytes(2), bytes(4), bytes(6)) {
+                return [r, g, b, a];
+            }
+        }
+        _ => {}
+    }
+    [255, 255, 255, 255]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn parse_hex_color_handles_malformed_and_utf8() {
+        assert_eq!(parse_hex_color("#38bdf8"), [0x38, 0xbd, 0xf8, 0xff]);
+        assert_eq!(parse_hex_color("#0f141cc4"), [0x0f, 0x14, 0x1c, 0xc4]);
+        // Multi-byte UTF-8 with byte lengths 6 and 8 must never panic
+        assert_eq!(parse_hex_color("ééé"), [255, 255, 255, 255]);
+        assert_eq!(parse_hex_color("ññññ"), [255, 255, 255, 255]);
+        assert_eq!(parse_hex_color("🔥🚀"), [255, 255, 255, 255]);
+        assert_eq!(parse_hex_color(""), [255, 255, 255, 255]);
+        assert_eq!(parse_hex_color("#zzzzzz"), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn sanitize_clamps_adversarial_values() {
+        let mut cfg = Config::default();
+        cfg.window.width = 0;
+        cfg.window.refresh_ms = 0;
+        cfg.window.scale = Some(f32::NAN);
+        cfg.theme.card_radius = f32::INFINITY;
+        cfg.theme.card_gap = f32::NEG_INFINITY;
+        cfg.modules.top_processes_count = 99_999;
+        cfg.modules.disk_mounts = (0..100).map(|i| format!("/mnt/{i}")).collect();
+
+        cfg.sanitize();
+
+        assert_eq!(cfg.window.width, 220);
+        assert_eq!(cfg.window.refresh_ms, 200);
+        assert_eq!(cfg.window.scale, Some(1.0));
+        assert_eq!(cfg.theme.card_radius, 14.0);
+        assert_eq!(cfg.theme.card_gap, 10.0);
+        assert_eq!(cfg.modules.top_processes_count, 20);
+        assert_eq!(cfg.modules.disk_mounts.len(), 16);
+    }
+
+    #[test]
+    fn save_is_atomic_with_strict_permissions() {
+        let dir = std::env::temp_dir().join(format!("pulsehud_sec_test_{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let cfg = Config::default();
+        cfg.save(&path).expect("save should succeed");
+
+        let meta = std::fs::metadata(&path).expect("saved file metadata");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+        let loaded = Config::load_or_default(&path).expect("reload should succeed");
+        assert_eq!(loaded.window.width, cfg.window.width);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

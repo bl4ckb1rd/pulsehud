@@ -1,0 +1,68 @@
+[package]
+name = "pulsehud"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+homepage = "https://github.com/bl4ckb1rd/pulsehud"
+repository = "https://github.com/bl4ckb1rd/pulsehud"
+description = "Lightweight pure-Rust Wayland layer-shell system monitor HUD with native KDE frosted blur"
+keywords = ["wayland", "hud", "system-monitor", "kde", "layer-shell"]
+categories = ["gui", "os::linux-apis"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cosmic-text = "0.19"
+ksni = { version = "0.3", features = ["blocking"] }
+libc = "0.2"
+notify = "7"
+serde = { version = "1", features = ["derive"] }
+smithay-client-toolkit = "0.19"
+tiny-skia = "0.11"
+toml = "0.8"
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[package.metadata.deb]
+maintainer = "PulseHUD Contributors"
+section = "utils"
+priority = "optional"
+depends = "$auto, libwayland-client0, libxkbcommon0, libfontconfig1"
+assets = [
+    ["target/release/pulsehud", "usr/bin/pulsehud", "755"],
+    ["packaging/systemd/pulsehud.service", "usr/lib/systemd/user/pulsehud.service", "644"],
+    ["config.example.toml", "usr/share/doc/pulsehud/config.example.toml", "644"],
+    ["README.md", "usr/share/doc/pulsehud/README.md", "644"],
+    ["LICENSE", "usr/share/doc/pulsehud/LICENSE", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/pulsehud", dest = "/usr/bin/pulsehud", mode = "755" },
+    { source = "packaging/systemd/pulsehud.service", dest = "/usr/lib/systemd/user/pulsehud.service", mode = "644" },
+    { source = "config.example.toml", dest = "/usr/share/doc/pulsehud/config.example.toml", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/pulsehud/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/pulsehud/LICENSE", mode = "644", doc = true },
+]
+[package.metadata.generate-rpm.requires]
+wayland-libs-client = "*"
+libxkbcommon = "*"
+fontconfig = "*"
