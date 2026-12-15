@@ -1,7 +1,9 @@
 # PulseHUD
 
+[![CI](https://github.com/bl4ckb1rd/pulsehud/actions/workflows/ci.yml/badge.svg)](https://github.com/bl4ckb1rd/pulsehud/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/bl4ckb1rd/pulsehud)](https://github.com/bl4ckb1rd/pulsehud/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-![Rust](https://img.shields.io/badge/Rust-pure--rust-orange)
+![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange)
 ![Wayland](https://img.shields.io/badge/Wayland-wlr--layer--shell-38bdf8)
 
 **PulseHUD** is a lightweight, pure-Rust Wayland desktop system monitor HUD inspired by Conky — built with `smithay-client-toolkit`, `tiny-skia`, and `cosmic-text`, featuring native **KDE Plasma 6 frosted glass blur**, multi-monitor support, and a live cross-desktop system tray menu.
@@ -19,8 +21,18 @@
 - **Wayland Native & Multi-Monitor:** Anchored via `wlr-layer-shell` (`Layer::Bottom`), renders across all connected displays (`outputs = "all"`, `"focused"`, or specific output names), handles monitor hotplug/unplug, supports full click-through, and adapts cleanly to HiDPI scales.
 - **Native KDE Frosted Blur:** Binds `org_kde_kwin_blur_manager` per card on KDE Plasma 6 (automatically skipped on non-KDE compositors).
 - **Runtime System Tray (`StatusNotifierItem`):** Toggle modules, corner position, active displays, blur, click-through, theme presets (`Obsidian Glass`, `Nord Frost`, `Catppuccin Mocha`, `Minimal Clear`), card opacity, and refresh rate live — auto-saved to `~/.config/pulsehud/config.toml`. Works on KDE Plasma, Waybar (Hyprland/Sway/Niri), COSMIC, XFCE, and GNOME (AppIndicator), and degrades gracefully if no tray host exists.
-- **Zero-Overhead Telemetry:** Direct `/proc`, `/sys/class/hwmon`, `/sys/class/drm` (AMD Radeon), and `/sys/class/power_supply` readers — zero external shell commands, no GPU idle loop, ~10–20 MB RAM.
+- **Zero-Overhead Telemetry:** Direct `/proc`, `/sys/class/hwmon`, `/sys/class/drm`, and `/sys/class/power_supply` readers — zero external shell commands, no GPU idle loop, ~10–20 MB RAM.
 - **Live Config Hot-Reload:** Edits to `~/.config/pulsehud/config.toml` apply immediately without restarting.
+
+## Modules
+
+- **Header:** Local clock, date, hostname, kernel version, uptime, and load average.
+- **CPU:** Total utilization, average frequency (GHz), package temperature, 60s sparkline, and per-core bar grid.
+- **GPU:** Utilization, VRAM used/total, clock (`sclk`), power draw (`PPT` W), edge temperature, and 60s sparkline. *(Currently supports AMD Radeon via `amdgpu` sysfs; NVIDIA/Intel GPUs are gracefully omitted and planned for `v0.2`.)*
+- **Memory & Storage:** RAM, Swap, and disk mounts (with Btrfs/ZFS subvolume pool deduplication).
+- **Thermals, Fans & Power:** Auto-discovered `hwmon` temperatures (CPU, GPU, NVMe, Wi-Fi), hardware fan RPMs, battery status, and USB-C PD wattage.
+- **Network:** Active default-route interface (Wi-Fi/Ethernet), IPv4 address, live RX/TX throughput, and dual sparkline.
+- **Top Processes:** Live top CPU/RAM consumers.
 
 ## Compositor Compatibility
 
@@ -34,7 +46,8 @@
 ## Installation
 
 ### Prebuilt Packages (GitHub Releases)
-Download the latest `.deb`, `.rpm`, or `.tar.gz` from the **Releases** page:
+
+Download the latest `.deb`, `.rpm`, or `.tar.gz` from the [Releases](https://github.com/bl4ckb1rd/pulsehud/releases/latest) page:
 
 ```bash
 # Debian / Ubuntu / Pop!_OS / Mint
@@ -44,12 +57,13 @@ sudo apt install ./pulsehud_*.deb
 sudo dnf install ./pulsehud-*.rpm
 ```
 
-Then enable autostart:
+Enable autostart:
 ```bash
 systemctl --user enable --now pulsehud.service
 ```
 
 ### Arch Linux / Manjaro
+
 A ready-to-use `PKGBUILD` is included in [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD):
 ```bash
 cd packaging/arch && makepkg -si
@@ -57,33 +71,45 @@ systemctl --user enable --now pulsehud.service
 ```
 
 ### Nix / NixOS (Flakes)
+
 ```bash
 nix run github:bl4ckb1rd/pulsehud
 ```
 
-### Build from Source
+### Build from Source & Local Autostart
 
-Prerequisites: Rust toolchain (`>= 1.88`) and standard Wayland/fontconfig dev libraries (`wayland`, `libxkbcommon`, `fontconfig`).
+Prerequisites: Rust toolchain (`>= 1.88`) and Wayland/fontconfig dev libraries (`wayland`, `libxkbcommon`, `fontconfig`).
 
 ```bash
 cargo build --release
 ./target/release/pulsehud
 ```
 
-### CLI Options
+To install locally with the hardened `systemd --user` service (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `MemoryMax=128M`, `CPUQuota=15%`):
+
+```bash
+mkdir -p ~/.local/bin ~/.config/pulsehud ~/.config/systemd/user
+cp target/release/pulsehud ~/.local/bin/
+cp config.example.toml ~/.config/pulsehud/config.toml
+cp pulsehud.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now pulsehud.service
+```
+
+## CLI Options
 
 ```bash
 # Inspect all detected hardware sensors, fans, GPU, disks, and network
-./target/release/pulsehud --dump-sensors
+pulsehud --dump-sensors
 
 # Render a headless preview PNG (useful for tweaking themes)
-./target/release/pulsehud --render-png /tmp/pulsehud-preview.png
+pulsehud --render-png /tmp/pulsehud-preview.png
 
 # Use a custom config file
-./target/release/pulsehud --config ./config.example.toml
+pulsehud --config ./config.example.toml
 
 # Run without the system tray icon
-./target/release/pulsehud --no-tray
+pulsehud --no-tray
 ```
 
 ## Configuration
@@ -102,23 +128,10 @@ tray = true
 refresh_ms = 1000
 ```
 
-## Install & Autostart (`systemd --user`)
-
-```bash
-mkdir -p ~/.local/bin ~/.config/pulsehud ~/.config/systemd/user
-cp target/release/pulsehud ~/.local/bin/
-cp config.example.toml ~/.config/pulsehud/config.toml
-cp pulsehud.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now pulsehud.service
-```
-
-The included [pulsehud.service](pulsehud.service) applies `systemd` sandboxing (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `MemoryMax=128M`, `CPUQuota=15%`).
-
 ## Security & Contributing
 
 - See [SECURITY.md](SECURITY.md) for the security model and vulnerability reporting.
-- See [CONTRIBUTING.md](CONTRIBUTING.md) for development and PR guidelines.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for development, fuzzing, and PR guidelines.
 
 ## License
 
