@@ -17,7 +17,7 @@ clap = { version = "4", features = ["derive"] }
 cosmic-text = "0.19"
 ksni = { version = "0.3", features = ["blocking"] }
 libc = "0.2"
-notify = "7"
+notify = "9"
 serde = { version = "1", features = ["derive"] }
 smithay-client-toolkit = "0.19"
 tiny-skia = "0.11"
