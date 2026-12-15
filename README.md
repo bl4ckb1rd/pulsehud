@@ -1,6 +1,6 @@
 # PulseHUD
 
-[![CI](https://github.com/bl4ckb1rd/pulsehud/actions/workflows/ci.yml/badge.svg)](https://github.com/bl4ckb1rd/pulsehud/actions/workflows/ci.yml)
+[![CI](https://github.com/bl4ckb1rd/pulsehud/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bl4ckb1rd/pulsehud/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bl4ckb1rd/pulsehud)](https://github.com/bl4ckb1rd/pulsehud/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange)
