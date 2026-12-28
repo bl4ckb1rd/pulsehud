@@ -64,10 +64,21 @@ systemctl --user enable --now pulsehud.service
 
 ### Arch Linux / Manjaro
 
-A ready-to-use `PKGBUILD` is included in [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD):
+A source `PKGBUILD` ([packaging/arch/PKGBUILD](packaging/arch/PKGBUILD)) and a prebuilt binary `PKGBUILD-bin` ([packaging/arch/PKGBUILD-bin](packaging/arch/PKGBUILD-bin)) are included:
 ```bash
+# Build from source
 cd packaging/arch && makepkg -si
+
+# Or install the prebuilt binary (fast, no Rust toolchain required)
+cd packaging/arch && makepkg -p PKGBUILD-bin -si
+
 systemctl --user enable --now pulsehud.service
+```
+
+### Cargo (`crates.io`)
+
+```bash
+cargo install pulsehud --locked
 ```
 
 ### Nix / NixOS (Flakes)
@@ -85,7 +96,7 @@ cargo build --release
 ./target/release/pulsehud
 ```
 
-To install locally with the hardened `systemd --user` service (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `MemoryMax=128M`, `CPUQuota=15%`):
+To install locally with the hardened `systemd --user` service (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `MemoryMax=256M`, `CPUQuota=15%`):
 
 ```bash
 mkdir -p ~/.local/bin ~/.config/pulsehud ~/.config/systemd/user
