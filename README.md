@@ -8,13 +8,13 @@
 
 **PulseHUD** is a lightweight, pure-Rust Wayland desktop system monitor HUD inspired by Conky — built with `smithay-client-toolkit`, `tiny-skia`, and `cosmic-text`, featuring native **KDE Plasma 6 frosted glass blur**, multi-monitor support, and a live cross-desktop system tray menu.
 
-![PulseHUD on KDE Plasma 6 Wayland](docs/screenshots/desktop.jpg)
+![PulseHUD on KDE Plasma 6 Wayland](docs/screenshots/hub.png)
 
 ### Gallery
 
-| HUD Close-Up | HUD + Plasma Tray Icon | Runtime Tray Menu |
-| :---: | :---: | :---: |
-| ![HUD Close-Up](docs/screenshots/hud-closeup.jpg) | ![HUD and Panel](docs/screenshots/hud-panel.jpg) | ![Tray Menu](docs/screenshots/tray-menu.jpg) |
+| Full Desktop | HUD Close-Up | HUD + Plasma Tray Icon | Runtime Tray Menu |
+| :---: | :---: | :---: | :---: |
+| ![Full Desktop](docs/screenshots/desktop.jpg) | ![HUD Close-Up](docs/screenshots/hud-closeup.jpg) | ![HUD and Panel](docs/screenshots/hud-panel.jpg) | ![Tray Menu](docs/screenshots/tray-menu.jpg) |
 
 ## Highlights
 
