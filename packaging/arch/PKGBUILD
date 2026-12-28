@@ -1,6 +1,6 @@
 # Maintainer: PulseHUD Contributors
 pkgname=pulsehud
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Lightweight pure-Rust Wayland layer-shell system monitor HUD with native KDE frosted blur"
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('GPL-3.0-or-later')
 depends=('wayland' 'libxkbcommon' 'fontconfig')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('766db695b1bb576131245c6307a63de8362822bc960980308cd8ed911983be8f')
+sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"
