@@ -140,6 +140,22 @@ pub fn draw_card(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, theme: &Th
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarStyle {
+    Bars,
+    Dots,
+}
+
+impl BarStyle {
+    pub fn from_str_opt(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("dots") {
+            Self::Dots
+        } else {
+            Self::Bars
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_progress_bar(
     pixmap: &mut Pixmap,
@@ -150,14 +166,56 @@ pub fn draw_progress_bar(
     ratio: f32,
     fill_rgba: [u8; 4],
     track: Color,
+    style: BarStyle,
     scale: f32,
 ) {
+    if style == BarStyle::Dots {
+        draw_dotted_bar(pixmap, x, y, w, h, ratio, fill_rgba, track, scale);
+        return;
+    }
     let r = h * 0.5;
     fill_rounded_rect(pixmap, x, y, w, h, r, track, scale);
     let clamped = ratio.clamp(0.0, 1.0);
     let fill_w = (w * clamped).max(if clamped > 0.01 { h } else { 0.0 });
     if fill_w > 0.0 {
         fill_rounded_rect(pixmap, x, y, fill_w, h, r, rgba_to_color(fill_rgba), scale);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_dotted_bar(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ratio: f32,
+    fill_rgba: [u8; 4],
+    track: Color,
+    scale: f32,
+) {
+    let r = (h * 0.5).clamp(2.2, 4.0);
+    let diam = r * 2.0;
+    let min_gap = 2.5_f32;
+    let count = ((w + min_gap) / (diam + min_gap)).floor().max(1.0) as usize;
+    let step = if count > 1 {
+        (w - diam) / (count as f32 - 1.0)
+    } else {
+        0.0
+    };
+    let clamped = ratio.clamp(0.0, 1.0);
+    let lit = if clamped <= 0.01 {
+        0
+    } else {
+        (clamped * count as f32).round().clamp(1.0, count as f32) as usize
+    };
+    let fill = rgba_to_color(fill_rgba);
+    let cy = y + h * 0.5;
+
+    for i in 0..count {
+        let cx = x + r + i as f32 * step;
+        let color = if i < lit { fill } else { track };
+        fill_circle(pixmap, cx, cy, r, color, scale);
     }
 }
 
@@ -276,9 +334,14 @@ pub fn draw_core_grid(
     h: f32,
     cores: &[f32],
     theme: &Theme,
+    style: BarStyle,
     scale: f32,
 ) {
     if cores.is_empty() {
+        return;
+    }
+    if style == BarStyle::Dots {
+        draw_core_dots(pixmap, x, y, w, h, cores, theme, scale);
         return;
     }
     let gap = 3.0_f32;
@@ -305,10 +368,53 @@ pub fn draw_core_grid(
     }
 }
 
-pub fn draw_dot(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: [u8; 4], scale: f32) {
+#[allow(clippy::too_many_arguments)]
+fn draw_core_dots(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    cores: &[f32],
+    theme: &Theme,
+    scale: f32,
+) {
+    let rows = 5_usize;
+    let gap_x = 3.0_f32;
+    let gap_y = 2.0_f32;
+    let n = cores.len() as f32;
+    let col_w = ((w - gap_x * (n - 1.0)) / n).max(3.0);
+    let row_h = (h - gap_y * (rows as f32 - 1.0)) / rows as f32;
+    let r = (col_w.min(row_h) * 0.5).clamp(1.2, 4.0);
+    let step_y = (h - 2.0 * r) / (rows as f32 - 1.0);
+
+    for (i, &pct) in cores.iter().enumerate() {
+        let cx = x + i as f32 * (col_w + gap_x) + col_w * 0.5;
+        let lit = if pct <= 2.0 {
+            0
+        } else {
+            ((pct / 100.0) * rows as f32)
+                .round()
+                .clamp(1.0, rows as f32) as usize
+        };
+
+        for row_from_bottom in 0..rows {
+            let cy = y + h - r - row_from_bottom as f32 * step_y;
+            let color = if row_from_bottom < lit {
+                let row_pct = ((row_from_bottom + 1) as f32 / rows as f32) * 100.0;
+                rgba_to_color(theme.heat_rgba(row_pct, 70.0, 90.0, theme.accent_cpu))
+            } else {
+                theme.track_bg
+            };
+            fill_circle(pixmap, cx, cy, r, color, scale);
+        }
+    }
+}
+
+fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color, scale: f32) {
     if let Some(path) = PathBuilder::from_circle(cx * scale, cy * scale, r * scale) {
         let mut paint = Paint::default();
-        paint.set_color(rgba_to_color(color));
+        paint.set_color(color);
         paint.anti_alias = true;
         pixmap.fill_path(
             &path,
@@ -318,4 +424,8 @@ pub fn draw_dot(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: [u8; 4], s
             None,
         );
     }
+}
+
+pub fn draw_dot(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: [u8; 4], scale: f32) {
+    fill_circle(pixmap, cx, cy, r, rgba_to_color(color), scale);
 }

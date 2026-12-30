@@ -154,6 +154,11 @@ impl Tray for PulseTray {
         ];
         let cur_theme_idx = cfg.theme.detected_preset_index().unwrap_or(usize::MAX);
 
+        // Bar style radio selection
+        let bar_styles = ["bars", "dots"];
+        let bar_style_labels = ["Bars (Default)", "Dots (LED Matrix)"];
+        let cur_bar_style_idx = usize::from(cfg.theme.bar_style.eq_ignore_ascii_case("dots"));
+
         // Refresh rate radio selection
         let rates: [(u64, &str); 4] = [
             (500, "500 ms"),
@@ -317,10 +322,35 @@ impl Tray for PulseTray {
                             selected: cur_theme_idx,
                             select: Box::new(move |this: &mut Self, idx| {
                                 if let Some(&key) = theme_keys.get(idx) {
-                                    this.mutate(|c| c.theme = ThemeConfig::preset(key));
+                                    this.mutate(|c| {
+                                        let bar_style = c.theme.bar_style.clone();
+                                        c.theme = ThemeConfig::preset(key);
+                                        c.theme.bar_style = bar_style;
+                                    });
                                 }
                             }),
                             options: theme_labels
+                                .iter()
+                                .map(|l| RadioItem {
+                                    label: (*l).into(),
+                                    ..Default::default()
+                                })
+                                .collect(),
+                        }
+                        .into()],
+                        ..Default::default()
+                    }
+                    .into(),
+                    SubMenu {
+                        label: "Bar Style".into(),
+                        submenu: vec![RadioGroup {
+                            selected: cur_bar_style_idx,
+                            select: Box::new(move |this: &mut Self, idx| {
+                                if let Some(&style) = bar_styles.get(idx) {
+                                    this.mutate(|c| c.theme.bar_style = style.into());
+                                }
+                            }),
+                            options: bar_style_labels
                                 .iter()
                                 .map(|l| RadioItem {
                                     label: (*l).into(),

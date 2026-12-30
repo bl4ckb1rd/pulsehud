@@ -7,6 +7,7 @@ use crate::metrics::hwmon::curated_temps;
 use crate::metrics::{format_bytes, format_rate, format_uptime, MetricsSnapshot};
 use canvas::{
     draw_card, draw_core_grid, draw_dot, draw_progress_bar, draw_sparkline, fill_rounded_rect,
+    BarStyle,
 };
 use text::TextRenderer;
 use theme::Theme;
@@ -115,6 +116,7 @@ impl HudRenderer {
             .unwrap_or_else(|| Pixmap::new(344, 120).expect("fallback pixmap dimensions"));
         let mut card_rects = Vec::with_capacity(cards_layout.len());
 
+        let bar_style = BarStyle::from_str_opt(&cfg.theme.bar_style);
         let mut y = 0.0_f32;
         for (kind, ch) in cards_layout {
             draw_card(&mut pixmap, 0.0, y, w, ch, &theme, scale);
@@ -127,11 +129,23 @@ impl HudRenderer {
 
             match kind {
                 CardKind::Header => self.draw_header(&mut pixmap, y, w, pad, snap, &theme, scale),
-                CardKind::Cpu => self.draw_cpu(&mut pixmap, y, w, pad, snap, &theme, scale),
-                CardKind::Gpu => self.draw_gpu(&mut pixmap, y, w, pad, snap, &theme, scale),
-                CardKind::MemoryDisks => {
-                    self.draw_memory_disks(&mut pixmap, y, w, pad, cfg, snap, &theme, scale)
+                CardKind::Cpu => {
+                    self.draw_cpu(&mut pixmap, y, w, pad, snap, &theme, bar_style, scale)
                 }
+                CardKind::Gpu => {
+                    self.draw_gpu(&mut pixmap, y, w, pad, snap, &theme, bar_style, scale)
+                }
+                CardKind::MemoryDisks => self.draw_memory_disks(
+                    &mut pixmap,
+                    y,
+                    w,
+                    pad,
+                    cfg,
+                    snap,
+                    &theme,
+                    bar_style,
+                    scale,
+                ),
                 CardKind::ThermalsFans => {
                     self.draw_thermals_fans(&mut pixmap, y, w, pad, snap, &theme, scale)
                 }
@@ -250,6 +264,7 @@ impl HudRenderer {
         pad: f32,
         snap: &MetricsSnapshot,
         theme: &Theme,
+        bar_style: BarStyle,
         scale: f32,
     ) {
         let inner_w = w - pad * 2.0;
@@ -309,7 +324,7 @@ impl HudRenderer {
             scale,
         );
 
-        // Per-core mini bar grid
+        // Per-core mini bar / dot grid
         draw_core_grid(
             pm,
             pad,
@@ -318,6 +333,7 @@ impl HudRenderer {
             30.0,
             &snap.cpu.per_core,
             theme,
+            bar_style,
             scale,
         );
     }
@@ -331,6 +347,7 @@ impl HudRenderer {
         pad: f32,
         snap: &MetricsSnapshot,
         theme: &Theme,
+        bar_style: BarStyle,
         scale: f32,
     ) {
         let Some(gpu) = &snap.gpu else {
@@ -439,6 +456,7 @@ impl HudRenderer {
             vram_ratio,
             theme.accent_gpu,
             theme.track_bg,
+            bar_style,
             scale,
         );
     }
@@ -453,6 +471,7 @@ impl HudRenderer {
         cfg: &Config,
         snap: &MetricsSnapshot,
         theme: &Theme,
+        bar_style: BarStyle,
         scale: f32,
     ) {
         let inner_w = w - pad * 2.0;
@@ -521,6 +540,7 @@ impl HudRenderer {
                 ram_ratio,
                 ram_col,
                 theme.track_bg,
+                bar_style,
                 scale,
             );
             cy += 36.0;
@@ -567,6 +587,7 @@ impl HudRenderer {
                     swap_ratio,
                     theme.accent_cpu,
                     theme.track_bg,
+                    bar_style,
                     scale,
                 );
                 cy += 28.0;
@@ -622,6 +643,7 @@ impl HudRenderer {
                     ratio,
                     col,
                     theme.track_bg,
+                    bar_style,
                     scale,
                 );
                 cy += 30.0;
