@@ -155,9 +155,9 @@ impl Tray for PulseTray {
         let cur_theme_idx = cfg.theme.detected_preset_index().unwrap_or(usize::MAX);
 
         // Bar style radio selection
-        let bar_styles = ["bars", "dots"];
-        let bar_style_labels = ["Bars (Default)", "Dots (LED Matrix)"];
-        let cur_bar_style_idx = usize::from(cfg.theme.bar_style.eq_ignore_ascii_case("dots"));
+        let bar_styles = ["bars", "cli"];
+        let bar_style_labels = ["Bars (Default)", "CLI (Terminal Blocks)"];
+        let cur_bar_style_idx = usize::from(cfg.theme.bar_style.eq_ignore_ascii_case("cli"));
 
         // Refresh rate radio selection
         let rates: [(u64, &str); 4] = [

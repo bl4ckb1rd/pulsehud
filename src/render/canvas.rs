@@ -143,13 +143,13 @@ pub fn draw_card(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, theme: &Th
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarStyle {
     Bars,
-    Dots,
+    Cli,
 }
 
 impl BarStyle {
     pub fn from_str_opt(s: &str) -> Self {
-        if s.eq_ignore_ascii_case("dots") {
-            Self::Dots
+        if s.eq_ignore_ascii_case("cli") {
+            Self::Cli
         } else {
             Self::Bars
         }
@@ -169,8 +169,8 @@ pub fn draw_progress_bar(
     style: BarStyle,
     scale: f32,
 ) {
-    if style == BarStyle::Dots {
-        draw_dotted_bar(pixmap, x, y, w, h, ratio, fill_rgba, track, scale);
+    if style == BarStyle::Cli {
+        draw_cli_bar(pixmap, x, y, w, h, ratio, fill_rgba, track, scale);
         return;
     }
     let r = h * 0.5;
@@ -183,7 +183,7 @@ pub fn draw_progress_bar(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_dotted_bar(
+fn draw_cli_bar(
     pixmap: &mut Pixmap,
     x: f32,
     y: f32,
@@ -194,15 +194,56 @@ fn draw_dotted_bar(
     track: Color,
     scale: f32,
 ) {
-    let r = (h * 0.5).clamp(2.2, 4.0);
-    let diam = r * 2.0;
-    let min_gap = 2.5_f32;
-    let count = ((w + min_gap) / (diam + min_gap)).floor().max(1.0) as usize;
-    let step = if count > 1 {
-        (w - diam) / (count as f32 - 1.0)
-    } else {
-        0.0
-    };
+    // Draw crisp `[` and `]` terminal brackets on left and right edges
+    let bracket_col = Color::from_rgba8(140, 155, 179, 170);
+    let bh = h + 2.0;
+    let by = y - 1.0;
+    let cap_w = 3.0_f32;
+    let stroke_t = 1.2_f32;
+    // Left `[`
+    fill_rounded_rect(pixmap, x, by, stroke_t, bh, 0.0, bracket_col, scale);
+    fill_rounded_rect(pixmap, x, by, cap_w, stroke_t, 0.0, bracket_col, scale);
+    fill_rounded_rect(
+        pixmap,
+        x,
+        by + bh - stroke_t,
+        cap_w,
+        stroke_t,
+        0.0,
+        bracket_col,
+        scale,
+    );
+    // Right `]`
+    let rx = x + w - stroke_t;
+    fill_rounded_rect(pixmap, rx, by, stroke_t, bh, 0.0, bracket_col, scale);
+    fill_rounded_rect(
+        pixmap,
+        x + w - cap_w,
+        by,
+        cap_w,
+        stroke_t,
+        0.0,
+        bracket_col,
+        scale,
+    );
+    fill_rounded_rect(
+        pixmap,
+        x + w - cap_w,
+        by + bh - stroke_t,
+        cap_w,
+        stroke_t,
+        0.0,
+        bracket_col,
+        scale,
+    );
+
+    // Inner segmented terminal ticks `[|||||||||.....]`
+    let inner_x = x + cap_w + 2.0;
+    let inner_w = (w - (cap_w + 2.0) * 2.0).max(4.0);
+    let seg_w = 3.0_f32;
+    let gap = 2.0_f32;
+    let count = ((inner_w + gap) / (seg_w + gap)).floor().max(1.0) as usize;
+    let actual_w = (inner_w - gap * (count as f32 - 1.0)) / count as f32;
     let clamped = ratio.clamp(0.0, 1.0);
     let lit = if clamped <= 0.01 {
         0
@@ -210,12 +251,11 @@ fn draw_dotted_bar(
         (clamped * count as f32).round().clamp(1.0, count as f32) as usize
     };
     let fill = rgba_to_color(fill_rgba);
-    let cy = y + h * 0.5;
 
     for i in 0..count {
-        let cx = x + r + i as f32 * step;
+        let sx = inner_x + i as f32 * (actual_w + gap);
         let color = if i < lit { fill } else { track };
-        fill_circle(pixmap, cx, cy, r, color, scale);
+        fill_rounded_rect(pixmap, sx, y, actual_w, h, 0.5, color, scale);
     }
 }
 
@@ -340,8 +380,8 @@ pub fn draw_core_grid(
     if cores.is_empty() {
         return;
     }
-    if style == BarStyle::Dots {
-        draw_core_dots(pixmap, x, y, w, h, cores, theme, scale);
+    if style == BarStyle::Cli {
+        draw_core_cli(pixmap, x, y, w, h, cores, theme, scale);
         return;
     }
     let gap = 3.0_f32;
@@ -369,7 +409,7 @@ pub fn draw_core_grid(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_core_dots(
+fn draw_core_cli(
     pixmap: &mut Pixmap,
     x: f32,
     y: f32,
@@ -379,17 +419,15 @@ fn draw_core_dots(
     theme: &Theme,
     scale: f32,
 ) {
-    let rows = 5_usize;
+    let rows = 6_usize;
     let gap_x = 3.0_f32;
-    let gap_y = 2.0_f32;
+    let gap_y = 1.5_f32;
     let n = cores.len() as f32;
     let col_w = ((w - gap_x * (n - 1.0)) / n).max(3.0);
-    let row_h = (h - gap_y * (rows as f32 - 1.0)) / rows as f32;
-    let r = (col_w.min(row_h) * 0.5).clamp(1.2, 4.0);
-    let step_y = (h - 2.0 * r) / (rows as f32 - 1.0);
+    let seg_h = (h - gap_y * (rows as f32 - 1.0)) / rows as f32;
 
     for (i, &pct) in cores.iter().enumerate() {
-        let cx = x + i as f32 * (col_w + gap_x) + col_w * 0.5;
+        let bx = x + i as f32 * (col_w + gap_x);
         let lit = if pct <= 2.0 {
             0
         } else {
@@ -399,22 +437,22 @@ fn draw_core_dots(
         };
 
         for row_from_bottom in 0..rows {
-            let cy = y + h - r - row_from_bottom as f32 * step_y;
+            let by = y + h - seg_h - row_from_bottom as f32 * (seg_h + gap_y);
             let color = if row_from_bottom < lit {
                 let row_pct = ((row_from_bottom + 1) as f32 / rows as f32) * 100.0;
                 rgba_to_color(theme.heat_rgba(row_pct, 70.0, 90.0, theme.accent_cpu))
             } else {
                 theme.track_bg
             };
-            fill_circle(pixmap, cx, cy, r, color, scale);
+            fill_rounded_rect(pixmap, bx, by, col_w, seg_h, 0.5, color, scale);
         }
     }
 }
 
-fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color, scale: f32) {
+pub fn draw_dot(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: [u8; 4], scale: f32) {
     if let Some(path) = PathBuilder::from_circle(cx * scale, cy * scale, r * scale) {
         let mut paint = Paint::default();
-        paint.set_color(color);
+        paint.set_color(rgba_to_color(color));
         paint.anti_alias = true;
         pixmap.fill_path(
             &path,
@@ -424,8 +462,4 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color, scal
             None,
         );
     }
-}
-
-pub fn draw_dot(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: [u8; 4], scale: f32) {
-    fill_circle(pixmap, cx, cy, r, rgba_to_color(color), scale);
 }

@@ -59,7 +59,7 @@ pub struct ThemeConfig {
     pub font_mono: String,
     pub card_radius: f32,
     pub card_gap: f32,
-    /// One of: "bars" (default) | "dots"
+    /// One of: "bars" (default) | "cli"
     pub bar_style: String,
 }
 
@@ -191,8 +191,8 @@ impl Config {
             self.theme.card_gap = 10.0;
         }
         self.theme.card_gap = self.theme.card_gap.clamp(0.0, 40.0);
-        if self.theme.bar_style.eq_ignore_ascii_case("dots") {
-            self.theme.bar_style = "dots".into();
+        if self.theme.bar_style.eq_ignore_ascii_case("cli") {
+            self.theme.bar_style = "cli".into();
         } else {
             self.theme.bar_style = "bars".into();
         }
@@ -423,9 +423,9 @@ mod tests {
         assert_eq!(cfg.modules.top_processes_count, 20);
         assert_eq!(cfg.modules.disk_mounts.len(), 16);
 
-        cfg.theme.bar_style = "DOTS".into();
+        cfg.theme.bar_style = "CLI".into();
         cfg.sanitize();
-        assert_eq!(cfg.theme.bar_style, "dots");
+        assert_eq!(cfg.theme.bar_style, "cli");
     }
 
     #[test]
