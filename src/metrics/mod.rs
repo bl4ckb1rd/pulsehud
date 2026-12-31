@@ -1,4 +1,5 @@
 pub mod gpu;
+mod gpu_nvml;
 pub mod history;
 pub mod hwmon;
 pub mod network;
@@ -9,20 +10,21 @@ use gpu::{GpuCollector, GpuSnapshot};
 use history::RingBuffer;
 use hwmon::{read_hwmon, HwmonSnapshot};
 use network::{NetworkCollector, NetworkSnapshot};
+use std::collections::HashMap;
 use system::{CpuSnapshot, DiskSnapshot, HostInfo, MemorySnapshot, ProcessEntry, SystemCollector};
 
 #[derive(Debug, Clone)]
 pub struct MetricsSnapshot {
     pub host: HostInfo,
     pub cpu: CpuSnapshot,
-    pub gpu: Option<GpuSnapshot>,
+    pub gpus: Vec<GpuSnapshot>,
     pub memory: MemorySnapshot,
     pub disks: Vec<DiskSnapshot>,
     pub hwmon: HwmonSnapshot,
     pub network: Option<NetworkSnapshot>,
     pub top_processes: Vec<ProcessEntry>,
     pub cpu_history: Vec<f32>,
-    pub gpu_history: Vec<f32>,
+    pub gpu_histories: Vec<Vec<f32>>,
     pub net_rx_history: Vec<f32>,
     pub net_tx_history: Vec<f32>,
 }
@@ -32,7 +34,7 @@ pub struct MetricsCollector {
     gpu: GpuCollector,
     net: NetworkCollector,
     cpu_hist: RingBuffer,
-    gpu_hist: RingBuffer,
+    gpu_hists: HashMap<String, RingBuffer>,
     net_rx_hist: RingBuffer,
     net_tx_hist: RingBuffer,
 }
@@ -50,16 +52,20 @@ impl MetricsCollector {
             gpu: GpuCollector::new(),
             net: NetworkCollector::new(),
             cpu_hist: RingBuffer::new(60),
-            gpu_hist: RingBuffer::new(60),
+            gpu_hists: HashMap::new(),
             net_rx_hist: RingBuffer::new(60),
             net_tx_hist: RingBuffer::new(60),
         }
     }
 
+    pub fn available_gpus(&self) -> Vec<(String, String)> {
+        self.gpu.available_gpus()
+    }
+
     pub fn sample(&mut self, modules: &ModulesConfig) -> MetricsSnapshot {
         let host = self.sys.sample_host();
         let (cpu, cpu_delta) = self.sys.sample_cpu();
-        let gpu = self.gpu.sample();
+        let gpus = self.gpu.sample(&modules.gpu_select);
         let memory = self.sys.sample_memory();
         let disks = self.sys.sample_disks(&modules.disk_mounts);
         let hwmon = read_hwmon();
@@ -75,8 +81,15 @@ impl MetricsCollector {
         };
 
         self.cpu_hist.push(cpu.total_percent);
-        self.gpu_hist
-            .push(gpu.as_ref().map(|g| g.busy_percent).unwrap_or(0.0));
+        let mut gpu_histories = Vec::with_capacity(gpus.len());
+        for g in &gpus {
+            let hist = self
+                .gpu_hists
+                .entry(g.id.clone())
+                .or_insert_with(|| RingBuffer::new(60));
+            hist.push(g.busy_percent);
+            gpu_histories.push(hist.as_vec());
+        }
         self.net_rx_hist.push(
             network
                 .as_ref()
@@ -93,14 +106,14 @@ impl MetricsCollector {
         MetricsSnapshot {
             host,
             cpu,
-            gpu,
+            gpus,
             memory,
             disks,
             hwmon,
             network,
             top_processes,
             cpu_history: self.cpu_hist.as_vec(),
-            gpu_history: self.gpu_hist.as_vec(),
+            gpu_histories,
             net_rx_history: self.net_rx_hist.as_vec(),
             net_tx_history: self.net_tx_hist.as_vec(),
         }
