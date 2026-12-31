@@ -140,6 +140,22 @@ pub fn draw_card(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, theme: &Th
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarStyle {
+    Bars,
+    Cli,
+}
+
+impl BarStyle {
+    pub fn from_str_opt(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("cli") {
+            Self::Cli
+        } else {
+            Self::Bars
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_progress_bar(
     pixmap: &mut Pixmap,
@@ -150,14 +166,96 @@ pub fn draw_progress_bar(
     ratio: f32,
     fill_rgba: [u8; 4],
     track: Color,
+    style: BarStyle,
     scale: f32,
 ) {
+    if style == BarStyle::Cli {
+        draw_cli_bar(pixmap, x, y, w, h, ratio, fill_rgba, track, scale);
+        return;
+    }
     let r = h * 0.5;
     fill_rounded_rect(pixmap, x, y, w, h, r, track, scale);
     let clamped = ratio.clamp(0.0, 1.0);
     let fill_w = (w * clamped).max(if clamped > 0.01 { h } else { 0.0 });
     if fill_w > 0.0 {
         fill_rounded_rect(pixmap, x, y, fill_w, h, r, rgba_to_color(fill_rgba), scale);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_cli_bar(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ratio: f32,
+    fill_rgba: [u8; 4],
+    track: Color,
+    scale: f32,
+) {
+    // Draw crisp `[` and `]` terminal brackets on left and right edges
+    let bracket_col = Color::from_rgba8(140, 155, 179, 170);
+    let bh = h + 2.0;
+    let by = y - 1.0;
+    let cap_w = 3.0_f32;
+    let stroke_t = 1.2_f32;
+    // Left `[`
+    fill_rounded_rect(pixmap, x, by, stroke_t, bh, 0.0, bracket_col, scale);
+    fill_rounded_rect(pixmap, x, by, cap_w, stroke_t, 0.0, bracket_col, scale);
+    fill_rounded_rect(
+        pixmap,
+        x,
+        by + bh - stroke_t,
+        cap_w,
+        stroke_t,
+        0.0,
+        bracket_col,
+        scale,
+    );
+    // Right `]`
+    let rx = x + w - stroke_t;
+    fill_rounded_rect(pixmap, rx, by, stroke_t, bh, 0.0, bracket_col, scale);
+    fill_rounded_rect(
+        pixmap,
+        x + w - cap_w,
+        by,
+        cap_w,
+        stroke_t,
+        0.0,
+        bracket_col,
+        scale,
+    );
+    fill_rounded_rect(
+        pixmap,
+        x + w - cap_w,
+        by + bh - stroke_t,
+        cap_w,
+        stroke_t,
+        0.0,
+        bracket_col,
+        scale,
+    );
+
+    // Inner segmented terminal ticks `[|||||||||.....]`
+    let inner_x = x + cap_w + 2.0;
+    let inner_w = (w - (cap_w + 2.0) * 2.0).max(4.0);
+    let seg_w = 3.0_f32;
+    let gap = 2.0_f32;
+    let count = ((inner_w + gap) / (seg_w + gap)).floor().max(1.0) as usize;
+    let actual_w = (inner_w - gap * (count as f32 - 1.0)) / count as f32;
+    let clamped = ratio.clamp(0.0, 1.0);
+    let lit = if clamped <= 0.01 {
+        0
+    } else {
+        (clamped * count as f32).round().clamp(1.0, count as f32) as usize
+    };
+    let fill = rgba_to_color(fill_rgba);
+
+    for i in 0..count {
+        let sx = inner_x + i as f32 * (actual_w + gap);
+        let color = if i < lit { fill } else { track };
+        fill_rounded_rect(pixmap, sx, y, actual_w, h, 0.5, color, scale);
     }
 }
 
@@ -276,9 +374,14 @@ pub fn draw_core_grid(
     h: f32,
     cores: &[f32],
     theme: &Theme,
+    style: BarStyle,
     scale: f32,
 ) {
     if cores.is_empty() {
+        return;
+    }
+    if style == BarStyle::Cli {
+        draw_core_cli(pixmap, x, y, w, h, cores, theme, scale);
         return;
     }
     let gap = 3.0_f32;
@@ -301,6 +404,47 @@ pub fn draw_core_grid(
                 rgba_to_color(col),
                 scale,
             );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_core_cli(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    cores: &[f32],
+    theme: &Theme,
+    scale: f32,
+) {
+    let rows = 6_usize;
+    let gap_x = 3.0_f32;
+    let gap_y = 1.5_f32;
+    let n = cores.len() as f32;
+    let col_w = ((w - gap_x * (n - 1.0)) / n).max(3.0);
+    let seg_h = (h - gap_y * (rows as f32 - 1.0)) / rows as f32;
+
+    for (i, &pct) in cores.iter().enumerate() {
+        let bx = x + i as f32 * (col_w + gap_x);
+        let lit = if pct <= 2.0 {
+            0
+        } else {
+            ((pct / 100.0) * rows as f32)
+                .round()
+                .clamp(1.0, rows as f32) as usize
+        };
+
+        for row_from_bottom in 0..rows {
+            let by = y + h - seg_h - row_from_bottom as f32 * (seg_h + gap_y);
+            let color = if row_from_bottom < lit {
+                let row_pct = ((row_from_bottom + 1) as f32 / rows as f32) * 100.0;
+                rgba_to_color(theme.heat_rgba(row_pct, 70.0, 90.0, theme.accent_cpu))
+            } else {
+                theme.track_bg
+            };
+            fill_rounded_rect(pixmap, bx, by, col_w, seg_h, 0.5, color, scale);
         }
     }
 }

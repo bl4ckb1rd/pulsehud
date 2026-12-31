@@ -59,6 +59,8 @@ pub struct ThemeConfig {
     pub font_mono: String,
     pub card_radius: f32,
     pub card_gap: f32,
+    /// One of: "bars" (default) | "cli"
+    pub bar_style: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +121,7 @@ impl Default for ThemeConfig {
             font_mono: "JetBrains Mono".into(),
             card_radius: 14.0,
             card_gap: 10.0,
+            bar_style: "bars".into(),
         }
     }
 }
@@ -191,6 +194,11 @@ impl Config {
             self.theme.card_gap = 10.0;
         }
         self.theme.card_gap = self.theme.card_gap.clamp(0.0, 40.0);
+        if self.theme.bar_style.eq_ignore_ascii_case("cli") {
+            self.theme.bar_style = "cli".into();
+        } else {
+            self.theme.bar_style = "bars".into();
+        }
         self.modules.top_processes_count = self.modules.top_processes_count.clamp(1, 20);
         if self.modules.gpu_select.len() > 16 {
             self.modules.gpu_select.truncate(16);
@@ -406,6 +414,7 @@ mod tests {
         cfg.window.scale = Some(f32::NAN);
         cfg.theme.card_radius = f32::INFINITY;
         cfg.theme.card_gap = f32::NEG_INFINITY;
+        cfg.theme.bar_style = "unknown".into();
         cfg.modules.top_processes_count = 99_999;
         cfg.modules.gpu_select = (0..32).map(|i| format!("gpu:{i}")).collect();
         cfg.modules.disk_mounts = (0..100).map(|i| format!("/mnt/{i}")).collect();
@@ -417,9 +426,14 @@ mod tests {
         assert_eq!(cfg.window.scale, Some(1.0));
         assert_eq!(cfg.theme.card_radius, 14.0);
         assert_eq!(cfg.theme.card_gap, 10.0);
+        assert_eq!(cfg.theme.bar_style, "bars");
         assert_eq!(cfg.modules.top_processes_count, 20);
         assert_eq!(cfg.modules.gpu_select.len(), 16);
         assert_eq!(cfg.modules.disk_mounts.len(), 16);
+
+        cfg.theme.bar_style = "CLI".into();
+        cfg.sanitize();
+        assert_eq!(cfg.theme.bar_style, "cli");
     }
 
     #[test]
