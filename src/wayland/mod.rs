@@ -416,6 +416,9 @@ pub fn run(
     let _ = conn.flush();
 
     let mut collector = MetricsCollector::new();
+    if let Some(ref t) = tray {
+        t.sync_gpus(collector.available_gpus());
+    }
     let mut renderer = HudRenderer::new();
 
     // Wait for at least one surface configure

@@ -28,7 +28,7 @@
 
 - **Header:** Local clock, date, hostname, kernel version, uptime, and load average.
 - **CPU:** Total utilization, average frequency (GHz), package temperature, 60s sparkline, and per-core bar grid.
-- **GPU:** Utilization, VRAM used/total, clock (`sclk`), power draw (`PPT` W), edge temperature, and 60s sparkline. *(Currently supports AMD Radeon via `amdgpu` sysfs; NVIDIA/Intel GPUs are gracefully omitted and planned for `v0.2`.)*
+- **GPU:** Utilization, VRAM used/total (or shared memory), clock (`sclk`), power draw (W), temperature, and 60s sparkline. Supports **AMD** (`amdgpu` sysfs), **NVIDIA** (runtime `dlopen` of `libnvidia-ml.so.1` + `nouveau` sysfs fallback), **Intel** (`i915`/`xe` sysfs), and generic DRM GPUs, with optional multi-GPU selection (`gpu_select` / System Tray).
 - **Memory & Storage:** RAM, Swap, and disk mounts (with Btrfs/ZFS subvolume pool deduplication).
 - **Thermals, Fans & Power:** Auto-discovered `hwmon` temperatures (CPU, GPU, NVMe, Wi-Fi), hardware fan RPMs, battery status, and USB-C PD wattage.
 - **Network:** Active default-route interface (Wi-Fi/Ethernet), IPv4 address, live RX/TX throughput, and dual sparkline.
