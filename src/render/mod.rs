@@ -3,6 +3,7 @@ pub mod text;
 pub mod theme;
 
 use crate::config::Config;
+use crate::metrics::gpu::shorten_gpu_name;
 use crate::metrics::hwmon::curated_temps;
 use crate::metrics::{format_bytes, format_rate, format_uptime, MetricsSnapshot};
 use canvas::{
@@ -60,8 +61,10 @@ impl HudRenderer {
         if m.cpu {
             cards_layout.push((CardKind::Cpu, 134.0));
         }
-        if m.gpu && snap.gpu.is_some() {
-            cards_layout.push((CardKind::Gpu, 114.0));
+        if m.gpu {
+            for idx in 0..snap.gpus.len() {
+                cards_layout.push((CardKind::Gpu(idx), 114.0));
+            }
         }
         if m.memory || (m.disks && !snap.disks.is_empty()) {
             let mut h = 36.0;
@@ -128,7 +131,9 @@ impl HudRenderer {
             match kind {
                 CardKind::Header => self.draw_header(&mut pixmap, y, w, pad, snap, &theme, scale),
                 CardKind::Cpu => self.draw_cpu(&mut pixmap, y, w, pad, snap, &theme, scale),
-                CardKind::Gpu => self.draw_gpu(&mut pixmap, y, w, pad, snap, &theme, scale),
+                CardKind::Gpu(idx) => {
+                    self.draw_gpu(&mut pixmap, y, w, pad, idx, snap, &theme, scale)
+                }
                 CardKind::MemoryDisks => {
                     self.draw_memory_disks(&mut pixmap, y, w, pad, cfg, snap, &theme, scale)
                 }
@@ -329,23 +334,30 @@ impl HudRenderer {
         y: f32,
         w: f32,
         pad: f32,
+        idx: usize,
         snap: &MetricsSnapshot,
         theme: &Theme,
         scale: f32,
     ) {
-        let Some(gpu) = &snap.gpu else {
+        let Some(gpu) = snap.gpus.get(idx) else {
             return;
         };
+        let gpu_hist = snap
+            .gpu_histories
+            .get(idx)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         let inner_w = w - pad * 2.0;
         let accent = theme.heat_rgba(gpu.busy_percent, 75.0, 92.0, theme.accent_gpu);
+        let title = truncate_chars(&shorten_gpu_name(&gpu.name), 22, true);
 
         draw_dot(pm, pad + 4.0, y + 19.0, 3.5, accent, scale);
         self.text.draw(
             pm,
             pad + 13.0,
             y + 11.0,
-            130.0,
-            &gpu.name,
+            150.0,
+            &title,
             11.5,
             theme.text_muted,
             &theme.font_sans,
@@ -382,20 +394,21 @@ impl HudRenderer {
             y + 33.0,
             inner_w,
             38.0,
-            &snap.gpu_history,
+            gpu_hist,
             100.0,
             accent,
             true,
             scale,
         );
 
-        // VRAM bar
-        let vram_ratio = if gpu.vram_total_bytes > 0 {
+        // VRAM / shared memory bar
+        let has_vram = gpu.vram_total_bytes > 0;
+        let vram_ratio = if has_vram {
             gpu.vram_used_bytes as f32 / gpu.vram_total_bytes as f32
         } else {
             0.0
         };
-        let mut left_lbl = String::from("VRAM");
+        let mut left_lbl = String::from(if has_vram { "VRAM" } else { "Shared Memory" });
         if let Some(clk) = gpu.sclk_mhz {
             left_lbl.push_str(&format!("  ·  {clk} MHz"));
         }
@@ -412,11 +425,15 @@ impl HudRenderer {
             false,
             scale,
         );
-        let vram_txt = format!(
-            "{} / {}",
-            format_bytes(gpu.vram_used_bytes),
-            format_bytes(gpu.vram_total_bytes)
-        );
+        let vram_txt = if has_vram {
+            format!(
+                "{} / {}",
+                format_bytes(gpu.vram_used_bytes),
+                format_bytes(gpu.vram_total_bytes)
+            )
+        } else {
+            "N/A".into()
+        };
         self.text.draw(
             pm,
             pad + inner_w * 0.4,
@@ -979,7 +996,7 @@ impl HudRenderer {
 enum CardKind {
     Header,
     Cpu,
-    Gpu,
+    Gpu(usize),
     MemoryDisks,
     ThermalsFans,
     Network,

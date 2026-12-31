@@ -67,6 +67,8 @@ pub struct ModulesConfig {
     pub header: bool,
     pub cpu: bool,
     pub gpu: bool,
+    /// Empty = auto-select single primary GPU; `["all"]` = all GPUs; or list of GPU IDs (e.g. `["nvidia:0", "intel:card0"]`)
+    pub gpu_select: Vec<String>,
     pub memory: bool,
     pub disks: bool,
     pub thermals_fans: bool,
@@ -127,6 +129,7 @@ impl Default for ModulesConfig {
             header: true,
             cpu: true,
             gpu: true,
+            gpu_select: Vec::new(),
             memory: true,
             disks: true,
             thermals_fans: true,
@@ -189,6 +192,9 @@ impl Config {
         }
         self.theme.card_gap = self.theme.card_gap.clamp(0.0, 40.0);
         self.modules.top_processes_count = self.modules.top_processes_count.clamp(1, 20);
+        if self.modules.gpu_select.len() > 16 {
+            self.modules.gpu_select.truncate(16);
+        }
         if self.modules.disk_mounts.len() > 16 {
             self.modules.disk_mounts.truncate(16);
         }
@@ -401,6 +407,7 @@ mod tests {
         cfg.theme.card_radius = f32::INFINITY;
         cfg.theme.card_gap = f32::NEG_INFINITY;
         cfg.modules.top_processes_count = 99_999;
+        cfg.modules.gpu_select = (0..32).map(|i| format!("gpu:{i}")).collect();
         cfg.modules.disk_mounts = (0..100).map(|i| format!("/mnt/{i}")).collect();
 
         cfg.sanitize();
@@ -411,6 +418,7 @@ mod tests {
         assert_eq!(cfg.theme.card_radius, 14.0);
         assert_eq!(cfg.theme.card_gap, 10.0);
         assert_eq!(cfg.modules.top_processes_count, 20);
+        assert_eq!(cfg.modules.gpu_select.len(), 16);
         assert_eq!(cfg.modules.disk_mounts.len(), 16);
     }
 

@@ -81,10 +81,19 @@ fn dump_sensors(cfg: &Config) -> Result<()> {
         snap.cpu.freq_ghz,
         snap.hwmon.cpu_temp_c
     );
-    if let Some(g) = &snap.gpu {
+    let avail_gpus = collector.available_gpus();
+    if avail_gpus.len() > 1 {
+        let list: Vec<String> = avail_gpus
+            .iter()
+            .map(|(id, name)| format!("{id} ({name})"))
+            .collect();
+        println!("GPUs detected: {}", list.join(", "));
+    }
+    for g in &snap.gpus {
         println!(
-            "GPU:  {} — {:.0}% | VRAM {} / {} | {:?} MHz | {:?}°C | {:?} W | fan {:?} RPM",
+            "GPU:  {} [{}] — {:.0}% | VRAM {} / {} | {:?} MHz | {:?}°C | {:?} W | fan {:?} RPM",
             g.name,
+            g.id,
             g.busy_percent,
             format_bytes(g.vram_used_bytes),
             format_bytes(g.vram_total_bytes),

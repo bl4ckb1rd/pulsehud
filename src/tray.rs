@@ -18,16 +18,19 @@ pub struct TrayController {
     handle: Handle<PulseTray>,
     shared_cfg: Arc<Mutex<Config>>,
     shared_outputs: Arc<Mutex<Vec<String>>>,
+    shared_gpus: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl TrayController {
     pub fn spawn(cfg: Config, cfg_path: PathBuf, tx: Sender<TrayCommand>) -> Option<Self> {
         let shared_cfg = Arc::new(Mutex::new(cfg));
         let shared_outputs = Arc::new(Mutex::new(Vec::new()));
+        let shared_gpus = Arc::new(Mutex::new(Vec::new()));
 
         let tray = PulseTray {
             cfg: shared_cfg.clone(),
             outputs: shared_outputs.clone(),
+            gpus: shared_gpus.clone(),
             cfg_path,
             tx,
             icon_pixmap: render_tray_icon(),
@@ -40,6 +43,7 @@ impl TrayController {
                     handle,
                     shared_cfg,
                     shared_outputs,
+                    shared_gpus,
                 })
             }
             Err(e) => {
@@ -65,11 +69,22 @@ impl TrayController {
         }
         self.handle.update(|_| {});
     }
+
+    pub fn sync_gpus(&self, gpus: Vec<(String, String)>) {
+        if let Ok(mut guard) = self.shared_gpus.lock() {
+            if *guard == gpus {
+                return;
+            }
+            *guard = gpus;
+        }
+        self.handle.update(|_| {});
+    }
 }
 
 struct PulseTray {
     cfg: Arc<Mutex<Config>>,
     outputs: Arc<Mutex<Vec<String>>>,
+    gpus: Arc<Mutex<Vec<(String, String)>>>,
     cfg_path: PathBuf,
     tx: Sender<TrayCommand>,
     icon_pixmap: Vec<Icon>,
@@ -107,6 +122,7 @@ impl Tray for PulseTray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let cfg = self.cfg.lock().map(|g| g.clone()).unwrap_or_default();
         let known_outputs = self.outputs.lock().map(|g| g.clone()).unwrap_or_default();
+        let known_gpus = self.gpus.lock().map(|g| g.clone()).unwrap_or_default();
 
         // Anchor radio selection
         let anchors = ["top-right", "top-left", "bottom-right", "bottom-left"];
@@ -166,83 +182,142 @@ impl Tray for PulseTray {
             .position(|(ms, _)| *ms == cfg.window.refresh_ms)
             .unwrap_or(1);
 
+        let mut modules_items: Vec<MenuItem<Self>> = vec![
+            CheckmarkItem {
+                label: "Clock & Host Header".into(),
+                checked: cfg.modules.header,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.header = !c.modules.header);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "CPU & Per-Core Grid".into(),
+                checked: cfg.modules.cpu,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.cpu = !c.modules.cpu);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "GPU & VRAM".into(),
+                checked: cfg.modules.gpu,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.gpu = !c.modules.gpu);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        ];
+
+        if known_gpus.len() > 1 {
+            let mut gpu_items: Vec<MenuItem<Self>> = vec![CheckmarkItem {
+                label: "Auto (Primary)".into(),
+                checked: cfg.modules.gpu_select.is_empty(),
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.gpu_select.clear());
+                }),
+                ..Default::default()
+            }
+            .into()];
+            for (gpu_id, gpu_name) in &known_gpus {
+                let id_cb = gpu_id.clone();
+                let is_selected = cfg
+                    .modules
+                    .gpu_select
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case("all") || s.eq_ignore_ascii_case(gpu_id));
+                gpu_items.push(
+                    CheckmarkItem {
+                        label: format!("{gpu_name} ({gpu_id})"),
+                        checked: is_selected,
+                        activate: Box::new(move |this: &mut Self| {
+                            let id = id_cb.clone();
+                            this.mutate(|c| {
+                                if let Some(pos) = c
+                                    .modules
+                                    .gpu_select
+                                    .iter()
+                                    .position(|s| s.eq_ignore_ascii_case(&id))
+                                {
+                                    c.modules.gpu_select.remove(pos);
+                                } else {
+                                    c.modules
+                                        .gpu_select
+                                        .retain(|s| !s.eq_ignore_ascii_case("all"));
+                                    c.modules.gpu_select.push(id);
+                                }
+                            });
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            modules_items.push(
+                SubMenu {
+                    label: "Select GPUs".into(),
+                    submenu: gpu_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
+        modules_items.extend([
+            CheckmarkItem {
+                label: "Memory & Swap".into(),
+                checked: cfg.modules.memory,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.memory = !c.modules.memory);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Disks".into(),
+                checked: cfg.modules.disks,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.disks = !c.modules.disks);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Thermals, Fans & Power".into(),
+                checked: cfg.modules.thermals_fans,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.thermals_fans = !c.modules.thermals_fans);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Network".into(),
+                checked: cfg.modules.network,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.network = !c.modules.network);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Top Processes".into(),
+                checked: cfg.modules.top_processes,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.top_processes = !c.modules.top_processes);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        ]);
+
         vec![
             SubMenu {
                 label: "Modules".into(),
-                submenu: vec![
-                    CheckmarkItem {
-                        label: "Clock & Host Header".into(),
-                        checked: cfg.modules.header,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.header = !c.modules.header);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "CPU & Per-Core Grid".into(),
-                        checked: cfg.modules.cpu,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.cpu = !c.modules.cpu);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "GPU & VRAM".into(),
-                        checked: cfg.modules.gpu,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.gpu = !c.modules.gpu);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "Memory & Swap".into(),
-                        checked: cfg.modules.memory,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.memory = !c.modules.memory);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "Disks".into(),
-                        checked: cfg.modules.disks,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.disks = !c.modules.disks);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "Thermals, Fans & Power".into(),
-                        checked: cfg.modules.thermals_fans,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.thermals_fans = !c.modules.thermals_fans);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "Network".into(),
-                        checked: cfg.modules.network,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.network = !c.modules.network);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: "Top Processes".into(),
-                        checked: cfg.modules.top_processes,
-                        activate: Box::new(|this: &mut Self| {
-                            this.mutate(|c| c.modules.top_processes = !c.modules.top_processes);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                ],
+                submenu: modules_items,
                 ..Default::default()
             }
             .into(),

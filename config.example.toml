@@ -43,6 +43,8 @@ card_gap = 10.0
 header = true
 cpu = true
 gpu = true
+# Empty = auto-select primary GPU; ["all"] = show all; or specific IDs from --dump-sensors (e.g. ["nvidia:0", "intel:card0"])
+gpu_select = []
 memory = true
 disks = true
 thermals_fans = true
