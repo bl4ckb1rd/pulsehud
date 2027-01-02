@@ -15,6 +15,28 @@ pub struct Config {
     pub window: WindowConfig,
     pub theme: ThemeConfig,
     pub modules: ModulesConfig,
+    pub actions: ActionsConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionsConfig {
+    /// Optional command run when clicking CPU / Top Processes (when `click_through = false`).
+    pub cpu_cmd: Option<String>,
+    /// Optional command run when clicking a GPU card (when `click_through = false`).
+    pub gpu_cmd: Option<String>,
+    /// Copy active IPv4 address via `wl-copy` when clicking the Network card.
+    pub net_copy_ip: bool,
+}
+
+impl Default for ActionsConfig {
+    fn default() -> Self {
+        Self {
+            cpu_cmd: None,
+            gpu_cmd: None,
+            net_copy_ip: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,6 +51,8 @@ pub struct WindowConfig {
     pub anchor: String,
     /// One of: "bottom", "background", "top", "overlay"
     pub layer: String,
+    /// One of: "vertical" (default) | "horizontal"
+    pub layout: String,
     /// "all" (every connected monitor), "focused", or comma-separated output names (e.g. "DP-1,eDP-1")
     pub outputs: String,
     pub click_through: bool,
@@ -77,6 +101,8 @@ pub struct ModulesConfig {
     pub disks: bool,
     pub thermals_fans: bool,
     pub network: bool,
+    pub media: bool,
+    pub systemd_failed: bool,
     pub top_processes: bool,
     pub top_processes_count: usize,
     pub disk_mounts: Vec<String>,
@@ -95,6 +121,7 @@ impl Default for WindowConfig {
             margin_left: 20,
             anchor: "top-right".into(),
             layer: "bottom".into(),
+            layout: "vertical".into(),
             outputs: "all".into(),
             click_through: true,
             blur: true,
@@ -142,6 +169,8 @@ impl Default for ModulesConfig {
             disks: true,
             thermals_fans: true,
             network: true,
+            media: false,
+            systemd_failed: true,
             top_processes: true,
             top_processes_count: 4,
             disk_mounts: vec!["/".into(), "/home".into()],
@@ -200,6 +229,11 @@ impl Config {
             self.theme.card_gap = 10.0;
         }
         self.theme.card_gap = self.theme.card_gap.clamp(0.0, 40.0);
+        if self.window.layout.eq_ignore_ascii_case("horizontal") {
+            self.window.layout = "horizontal".into();
+        } else {
+            self.window.layout = "vertical".into();
+        }
         if self.theme.bar_style.eq_ignore_ascii_case("cli") {
             self.theme.bar_style = "cli".into();
         } else {

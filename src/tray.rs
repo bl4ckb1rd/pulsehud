@@ -183,6 +183,11 @@ impl Tray for PulseTray {
         ];
         let cur_theme_idx = cfg.theme.detected_preset_index().unwrap_or(usize::MAX);
 
+        // Layout radio selection
+        let layouts = ["vertical", "horizontal"];
+        let layout_labels = ["Vertical Stack", "Horizontal Bar"];
+        let cur_layout_idx = usize::from(cfg.window.layout.eq_ignore_ascii_case("horizontal"));
+
         // Bar style radio selection
         let bar_styles = ["bars", "cli"];
         let bar_style_labels = ["Bars (Default)", "CLI (Terminal Blocks)"];
@@ -322,6 +327,15 @@ impl Tray for PulseTray {
             }
             .into(),
             CheckmarkItem {
+                label: "Now Playing (MPRIS2)".into(),
+                checked: cfg.modules.media,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.media = !c.modules.media);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
                 label: "Top Processes".into(),
                 checked: cfg.modules.top_processes,
                 activate: Box::new(|this: &mut Self| {
@@ -416,6 +430,27 @@ impl Tray for PulseTray {
                                 }
                             }),
                             options: theme_labels
+                                .iter()
+                                .map(|l| RadioItem {
+                                    label: (*l).into(),
+                                    ..Default::default()
+                                })
+                                .collect(),
+                        }
+                        .into()],
+                        ..Default::default()
+                    }
+                    .into(),
+                    SubMenu {
+                        label: "Layout".into(),
+                        submenu: vec![RadioGroup {
+                            selected: cur_layout_idx,
+                            select: Box::new(move |this: &mut Self, idx| {
+                                if let Some(&val) = layouts.get(idx) {
+                                    this.mutate(|c| c.window.layout = val.into());
+                                }
+                            }),
+                            options: layout_labels
                                 .iter()
                                 .map(|l| RadioItem {
                                     label: (*l).into(),

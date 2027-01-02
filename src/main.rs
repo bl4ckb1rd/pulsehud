@@ -125,6 +125,18 @@ fn dump_sensors(cfg: &Config) -> Result<()> {
             format_rate(snap.disk_io.write_bytes_per_sec)
         );
     }
+    if snap.systemd_failed_units > 0 {
+        println!("systemd failed units: {}", snap.systemd_failed_units);
+    }
+    if let Some(m) = &snap.media {
+        println!(
+            "Media: {} — {} ({}, {})",
+            m.title,
+            m.artist,
+            m.player,
+            if m.playing { "playing" } else { "paused" }
+        );
+    }
     if let Some(n) = &snap.network {
         let link = n
             .signal_dbm

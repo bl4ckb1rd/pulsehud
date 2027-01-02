@@ -926,6 +926,7 @@ dependencies = [
  "toml",
  "wayland-client",
  "wayland-protocols-plasma",
+ "zbus",
 ]
 
 [[package]]
