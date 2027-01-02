@@ -7,6 +7,7 @@ use tiny_skia::Pixmap;
 pub struct TextRenderer {
     font_system: FontSystem,
     swash_cache: SwashCache,
+    font_scale: f32,
 }
 
 impl Default for TextRenderer {
@@ -20,7 +21,16 @@ impl TextRenderer {
         Self {
             font_system: FontSystem::new(),
             swash_cache: SwashCache::new(),
+            font_scale: 1.0,
         }
+    }
+
+    pub fn set_font_scale(&mut self, scale: f32) {
+        self.font_scale = if scale.is_finite() {
+            scale.clamp(0.7, 1.8)
+        } else {
+            1.0
+        };
     }
 
     fn has_family(&self, name: &str) -> bool {
@@ -46,7 +56,7 @@ impl TextRenderer {
         align_right: bool,
         scale: f32,
     ) {
-        let px_size = font_size * scale;
+        let px_size = font_size * self.font_scale * scale;
         let line_height = px_size * 1.25;
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(px_size, line_height));
         buffer.set_size(Some(max_w * scale), Some(line_height * 2.0));

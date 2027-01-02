@@ -118,11 +118,36 @@ fn dump_sensors(cfg: &Config) -> Result<()> {
             format_bytes(d.total_bytes)
         );
     }
-    if let Some(n) = &snap.network {
+    if snap.disk_io.read_bytes_per_sec > 0.0 || snap.disk_io.write_bytes_per_sec > 0.0 {
         println!(
-            "Net:  {} ({}) IP={:?} ↓ {}  ↑ {}",
+            "Disk IO: R {} | W {}",
+            format_rate(snap.disk_io.read_bytes_per_sec),
+            format_rate(snap.disk_io.write_bytes_per_sec)
+        );
+    }
+    if snap.systemd_failed_units > 0 {
+        println!("systemd failed units: {}", snap.systemd_failed_units);
+    }
+    if let Some(m) = &snap.media {
+        println!(
+            "Media: {} — {} ({}, {})",
+            m.title,
+            m.artist,
+            m.player,
+            if m.playing { "playing" } else { "paused" }
+        );
+    }
+    if let Some(n) = &snap.network {
+        let link = n
+            .signal_dbm
+            .map(|d| format!(" {d} dBm"))
+            .or_else(|| n.link_speed_mbps.map(|m| format!(" {m} Mb/s")))
+            .unwrap_or_default();
+        println!(
+            "Net:  {} ({}{} ) IP={:?} ↓ {}  ↑ {}",
             n.interface,
             if n.is_wifi { "Wi-Fi" } else { "Eth" },
+            link,
             n.ipv4,
             format_rate(n.rx_bytes_per_sec),
             format_rate(n.tx_bytes_per_sec)

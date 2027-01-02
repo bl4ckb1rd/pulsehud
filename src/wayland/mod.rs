@@ -1,14 +1,19 @@
 use crate::tray::{TrayCommand, TrayController};
 use anyhow::{Context, Result};
 use pulsehud::config::{Config, ConfigWatcher};
-use pulsehud::metrics::MetricsCollector;
+use pulsehud::metrics::{mpris_play_pause, MetricsCollector};
 use pulsehud::render::{blit_rgba_to_argb8888, CardRect, HudRenderer, RenderedFrame};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
-    delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
+    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
+    seat::{
+        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        Capability, SeatHandler, SeatState,
+    },
     shell::{
         wlr_layer::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
@@ -25,13 +30,18 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+static TOGGLE_VISIBILITY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
     SHUTDOWN_REQUESTED.store(true, Ordering::Relaxed);
 }
 
+extern "C" fn handle_toggle_signal(_sig: libc::c_int) {
+    TOGGLE_VISIBILITY.store(true, Ordering::Relaxed);
+}
+
 fn install_signal_handlers() {
-    // SAFETY: `handle_shutdown_signal` only performs an async-signal-safe atomic store.
+    // SAFETY: Both signal handlers only perform an async-signal-safe atomic store.
     unsafe {
         libc::signal(
             libc::SIGINT,
@@ -41,11 +51,15 @@ fn install_signal_handlers() {
             libc::SIGTERM,
             handle_shutdown_signal as *const () as libc::sighandler_t,
         );
+        libc::signal(
+            libc::SIGUSR1,
+            handle_toggle_signal as *const () as libc::sighandler_t,
+        );
     }
 }
 use wayland_client::{
     globals::registry_queue_init,
-    protocol::{wl_output, wl_shm, wl_surface},
+    protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
     Connection, Dispatch, Proxy, QueueHandle,
 };
 use wayland_protocols_plasma::blur::client::{
@@ -68,12 +82,16 @@ struct HudApp {
     registry_state: RegistryState,
     output_state: OutputState,
     compositor_state: CompositorState,
+    seat_state: SeatState,
+    pointer: Option<wl_pointer::WlPointer>,
     layer_shell: LayerShell,
     shm: Shm,
     blur_manager: Option<OrgKdeKwinBlurManager>,
 
     surfaces: Vec<MonitorSurface>,
     cfg: Config,
+    last_ipv4: Option<String>,
+    visible: bool,
     exit: bool,
     needs_redraw: bool,
 }
@@ -221,6 +239,7 @@ impl HudApp {
         }
 
         let snap = collector.sample(&self.cfg.modules);
+        self.last_ipv4 = snap.network.as_ref().and_then(|n| n.ipv4.clone());
         let mut frame_cache: HashMap<u32, RenderedFrame> = HashMap::new();
 
         for ms in &mut self.surfaces {
@@ -389,11 +408,15 @@ pub fn run(
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
         compositor_state,
+        seat_state: SeatState::new(&globals, &qh),
+        pointer: None,
         layer_shell,
         shm,
         blur_manager,
         surfaces: Vec::new(),
         cfg,
+        last_ipv4: None,
+        visible: true,
         exit: false,
         needs_redraw: false,
     };
@@ -440,6 +463,19 @@ pub fn run(
     let mut next_tick = Instant::now() + Duration::from_millis(app.cfg.window.refresh_ms.max(200));
 
     while !app.exit && !SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+        if TOGGLE_VISIBILITY.swap(false, Ordering::Relaxed) {
+            app.visible = !app.visible;
+            if app.visible {
+                app.sync_outputs(&qh);
+                app.needs_redraw = true;
+                next_tick = Instant::now();
+                eprintln!("[pulsehud] visibility: shown");
+            } else {
+                app.clear_surfaces();
+                let _ = conn.flush();
+                eprintln!("[pulsehud] visibility: hidden");
+            }
+        }
         event_queue.dispatch_pending(&mut app)?;
         let _ = conn.flush();
 
@@ -684,7 +720,115 @@ impl ProvidesRegistryState for HudApp {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry_state
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
+}
+
+impl SeatHandler for HudApp {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _seat: wl_seat::WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer {
+            if let Some(p) = self.pointer.take() {
+                p.release();
+            }
+        }
+    }
+
+    fn remove_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _seat: wl_seat::WlSeat) {
+    }
+}
+
+impl PointerHandler for HudApp {
+    fn pointer_frame(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _pointer: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        if self.cfg.window.click_through {
+            return;
+        }
+        const BTN_LEFT: u32 = 0x110;
+        for ev in events {
+            if let PointerEventKind::Release { button, .. } = ev.kind {
+                if button != BTN_LEFT {
+                    continue;
+                }
+                let (px, py) = (ev.position.0 as i32, ev.position.1 as i32);
+                let hit = self
+                    .surfaces
+                    .iter()
+                    .find(|ms| ms.layer.wl_surface().id() == ev.surface.id())
+                    .and_then(|ms| {
+                        ms.last_cards
+                            .iter()
+                            .find(|c| px >= c.x && px < c.x + c.w && py >= c.y && py < c.y + c.h)
+                            .map(|c| c.kind)
+                    });
+                if let Some(kind) = hit {
+                    self.handle_card_click(kind);
+                }
+            }
+        }
+    }
+}
+
+impl HudApp {
+    fn handle_card_click(&self, kind: &str) {
+        match kind {
+            "media" => {
+                mpris_play_pause();
+            }
+            "cpu" | "top_processes" => {
+                if let Some(ref cmd) = self.cfg.actions.cpu_cmd {
+                    spawn_command(cmd);
+                }
+            }
+            "gpu" => {
+                if let Some(ref cmd) = self.cfg.actions.gpu_cmd {
+                    spawn_command(cmd);
+                }
+            }
+            "network" if self.cfg.actions.net_copy_ip => {
+                if let Some(ref ip) = self.last_ipv4 {
+                    let _ = std::process::Command::new("wl-copy").arg(ip).spawn();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn spawn_command(cmdline: &str) {
+    let mut parts = cmdline.split_whitespace();
+    let Some(prog) = parts.next() else {
+        return;
+    };
+    let args: Vec<&str> = parts.collect();
+    let _ = std::process::Command::new(prog).args(args).spawn();
 }
 
 impl Dispatch<OrgKdeKwinBlurManager, ()> for HudApp {
@@ -714,5 +858,7 @@ impl Dispatch<OrgKdeKwinBlur, ()> for HudApp {
 delegate_compositor!(HudApp);
 delegate_output!(HudApp);
 delegate_shm!(HudApp);
+delegate_seat!(HudApp);
+delegate_pointer!(HudApp);
 delegate_layer!(HudApp);
 delegate_registry!(HudApp);

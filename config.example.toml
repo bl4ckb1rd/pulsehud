@@ -11,6 +11,8 @@ margin_left = 20
 anchor = "top-right"
 # "bottom" (above wallpaper, below windows) | "background" | "top" | "overlay"
 layer = "bottom"
+# "vertical" (default) | "horizontal"
+layout = "vertical"
 # "all" (every display) | "focused" | comma-separated output names (e.g. "DP-1,eDP-1")
 outputs = "all"
 click_through = true
@@ -39,6 +41,7 @@ font_mono = "JetBrains Mono"
 card_radius = 14.0
 card_gap = 10.0
 bar_style = "bars" # bars | cli
+font_scale = 1.0 # 0.7..=1.8
 
 [modules]
 header = true
@@ -50,8 +53,18 @@ memory = true
 disks = true
 thermals_fans = true
 network = true
+media = false          # MPRIS2 now-playing card
+systemd_failed = true  # Shows badge in header when failed user units > 0
 top_processes = true
 top_processes_count = 4
 disk_mounts = ["/", "/home"]
+# Optional custom card order (empty = default order)
+# order = ["header", "cpu", "gpu", "memory_disks", "thermals_fans", "network", "top_processes"]
 # Leave commented to auto-detect active default-route interface
 # net_interface = "wlp194s0"
+
+[actions]
+# Only active when window.click_through = false
+# cpu_cmd = "konsole -e btop"
+# gpu_cmd = "konsole -e nvtop"
+net_copy_ip = true

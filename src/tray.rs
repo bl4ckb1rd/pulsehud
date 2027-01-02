@@ -1,7 +1,7 @@
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, Tray};
-use pulsehud::config::{Config, ThemeConfig};
+use pulsehud::config::Config;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
@@ -161,14 +161,32 @@ impl Tray for PulseTray {
             .unwrap_or(1);
 
         // Theme preset radio selection
-        let theme_keys = ["obsidian", "nord", "catppuccin", "minimal"];
+        let theme_keys = [
+            "obsidian",
+            "nord",
+            "catppuccin",
+            "minimal",
+            "tokyo_night",
+            "gruvbox",
+            "rose_pine",
+            "dracula",
+        ];
         let theme_labels = [
             "Obsidian Glass",
             "Nord Frost",
             "Catppuccin Mocha",
             "Minimal Clear",
+            "Tokyo Night",
+            "Gruvbox Dark",
+            "Rosé Pine",
+            "Dracula",
         ];
         let cur_theme_idx = cfg.theme.detected_preset_index().unwrap_or(usize::MAX);
+
+        // Layout radio selection
+        let layouts = ["vertical", "horizontal"];
+        let layout_labels = ["Vertical Stack", "Horizontal Bar"];
+        let cur_layout_idx = usize::from(cfg.window.layout.eq_ignore_ascii_case("horizontal"));
 
         // Bar style radio selection
         let bar_styles = ["bars", "cli"];
@@ -309,6 +327,15 @@ impl Tray for PulseTray {
             }
             .into(),
             CheckmarkItem {
+                label: "Now Playing (MPRIS2)".into(),
+                checked: cfg.modules.media,
+                activate: Box::new(|this: &mut Self| {
+                    this.mutate(|c| c.modules.media = !c.modules.media);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
                 label: "Top Processes".into(),
                 checked: cfg.modules.top_processes,
                 activate: Box::new(|this: &mut Self| {
@@ -398,13 +425,32 @@ impl Tray for PulseTray {
                             select: Box::new(move |this: &mut Self, idx| {
                                 if let Some(&key) = theme_keys.get(idx) {
                                     this.mutate(|c| {
-                                        let bar_style = c.theme.bar_style.clone();
-                                        c.theme = ThemeConfig::preset(key);
-                                        c.theme.bar_style = bar_style;
+                                        c.theme = c.theme.preset_preserving_style(key);
                                     });
                                 }
                             }),
                             options: theme_labels
+                                .iter()
+                                .map(|l| RadioItem {
+                                    label: (*l).into(),
+                                    ..Default::default()
+                                })
+                                .collect(),
+                        }
+                        .into()],
+                        ..Default::default()
+                    }
+                    .into(),
+                    SubMenu {
+                        label: "Layout".into(),
+                        submenu: vec![RadioGroup {
+                            selected: cur_layout_idx,
+                            select: Box::new(move |this: &mut Self, idx| {
+                                if let Some(&val) = layouts.get(idx) {
+                                    this.mutate(|c| c.window.layout = val.into());
+                                }
+                            }),
+                            options: layout_labels
                                 .iter()
                                 .map(|l| RadioItem {
                                     label: (*l).into(),

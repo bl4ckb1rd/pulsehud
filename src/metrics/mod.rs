@@ -1,3 +1,4 @@
+mod dbus_extras;
 pub mod gpu;
 mod gpu_nvml;
 pub mod history;
@@ -6,12 +7,17 @@ pub mod network;
 pub mod system;
 
 use crate::config::ModulesConfig;
+pub use dbus_extras::{mpris_play_pause, MediaSnapshot};
+use dbus_extras::{MprisCollector, SystemdHealthCollector};
 use gpu::{GpuCollector, GpuSnapshot};
 use history::RingBuffer;
 use hwmon::{read_hwmon, HwmonSnapshot};
 use network::{NetworkCollector, NetworkSnapshot};
 use std::collections::HashMap;
-use system::{CpuSnapshot, DiskSnapshot, HostInfo, MemorySnapshot, ProcessEntry, SystemCollector};
+use system::{
+    CpuSnapshot, DiskIoSnapshot, DiskSnapshot, HostInfo, MemorySnapshot, ProcessEntry,
+    SystemCollector,
+};
 
 #[derive(Debug, Clone)]
 pub struct MetricsSnapshot {
@@ -20,8 +26,11 @@ pub struct MetricsSnapshot {
     pub gpus: Vec<GpuSnapshot>,
     pub memory: MemorySnapshot,
     pub disks: Vec<DiskSnapshot>,
+    pub disk_io: DiskIoSnapshot,
     pub hwmon: HwmonSnapshot,
     pub network: Option<NetworkSnapshot>,
+    pub media: Option<MediaSnapshot>,
+    pub systemd_failed_units: usize,
     pub top_processes: Vec<ProcessEntry>,
     pub cpu_history: Vec<f32>,
     pub gpu_histories: Vec<Vec<f32>>,
@@ -33,6 +42,8 @@ pub struct MetricsCollector {
     sys: SystemCollector,
     gpu: GpuCollector,
     net: NetworkCollector,
+    mpris: MprisCollector,
+    systemd_health: SystemdHealthCollector,
     cpu_hist: RingBuffer,
     gpu_hists: HashMap<String, RingBuffer>,
     net_rx_hist: RingBuffer,
@@ -51,6 +62,8 @@ impl MetricsCollector {
             sys: SystemCollector::new(),
             gpu: GpuCollector::new(),
             net: NetworkCollector::new(),
+            mpris: MprisCollector::new(),
+            systemd_health: SystemdHealthCollector::new(),
             cpu_hist: RingBuffer::new(60),
             gpu_hists: HashMap::new(),
             net_rx_hist: RingBuffer::new(60),
@@ -68,8 +81,19 @@ impl MetricsCollector {
         let gpus = self.gpu.sample(&modules.gpu_select);
         let memory = self.sys.sample_memory();
         let disks = self.sys.sample_disks(&modules.disk_mounts);
+        let disk_io = self.sys.sample_disk_io();
         let hwmon = read_hwmon();
         let network = self.net.sample(modules.net_interface.as_deref());
+        let media = if modules.media {
+            self.mpris.sample()
+        } else {
+            None
+        };
+        let systemd_failed_units = if modules.systemd_failed {
+            self.systemd_health.sample()
+        } else {
+            0
+        };
         let top_processes = if modules.top_processes {
             self.sys.sample_top_processes(
                 cpu_delta,
@@ -109,8 +133,11 @@ impl MetricsCollector {
             gpus,
             memory,
             disks,
+            disk_io,
             hwmon,
             network,
+            media,
+            systemd_failed_units,
             top_processes,
             cpu_history: self.cpu_hist.as_vec(),
             gpu_histories,
