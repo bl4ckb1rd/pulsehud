@@ -2,11 +2,13 @@ use cosmic_text::{
     Align, Attrs, Buffer, Color as CtColor, Family, FontSystem, Metrics, Shaping, SwashCache,
     Weight,
 };
+use std::collections::HashMap;
 use tiny_skia::Pixmap;
 
 pub struct TextRenderer {
     font_system: FontSystem,
     swash_cache: SwashCache,
+    family_cache: HashMap<String, bool>,
 }
 
 impl Default for TextRenderer {
@@ -20,15 +22,24 @@ impl TextRenderer {
         Self {
             font_system: FontSystem::new(),
             swash_cache: SwashCache::new(),
+            family_cache: HashMap::new(),
         }
     }
 
-    fn has_family(&self, name: &str) -> bool {
-        self.font_system.db().faces().any(|face| {
+    fn has_family(&mut self, name: &str) -> bool {
+        if let Some(&found) = self.family_cache.get(name) {
+            return found;
+        }
+        let found = self.font_system.db().faces().any(|face| {
             face.families
                 .iter()
                 .any(|(fam, _)| fam.eq_ignore_ascii_case(name))
-        })
+        });
+        if self.family_cache.len() >= 64 {
+            self.family_cache.clear();
+        }
+        self.family_cache.insert(name.to_string(), found);
+        found
     }
 
     #[allow(clippy::too_many_arguments)]

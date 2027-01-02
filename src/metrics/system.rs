@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
-use std::fs;
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct CpuSnapshot {
@@ -50,6 +53,10 @@ pub struct SystemCollector {
     prev_total: CpuTimes,
     prev_cores: Vec<CpuTimes>,
     prev_proc_ticks: HashMap<i32, u64>,
+    next_proc_ticks: HashMap<i32, u64>,
+    proc_stat_buf: String,
+    proc_path_buf: String,
+    cpufreq_paths: Vec<PathBuf>,
     hostname: String,
     kernel: String,
     page_size: u64,
@@ -72,12 +79,19 @@ impl SystemCollector {
             .unwrap_or_default();
         // SAFETY: `sysconf(_SC_PAGESIZE)` is a thread-safe POSIX query with no pointer arguments.
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE).max(4096) as u64 };
-        let prev_proc_ticks = read_all_proc_cpu_ticks();
+        let cpufreq_paths = discover_cpufreq_paths();
+        let mut proc_stat_buf = String::with_capacity(512);
+        let mut proc_path_buf = String::with_capacity(32);
+        let prev_proc_ticks = read_all_proc_cpu_ticks(&mut proc_stat_buf, &mut proc_path_buf);
 
         Self {
             prev_total,
             prev_cores,
+            next_proc_ticks: HashMap::with_capacity(prev_proc_ticks.len()),
             prev_proc_ticks,
+            proc_stat_buf,
+            proc_path_buf,
+            cpufreq_paths,
             hostname,
             kernel,
             page_size,
@@ -126,7 +140,7 @@ impl SystemCollector {
         self.prev_total = now_total;
         self.prev_cores = now_cores;
 
-        let freq_ghz = read_cpu_freq_ghz();
+        let freq_ghz = read_cpu_freq_ghz(&self.cpufreq_paths, &mut self.proc_stat_buf);
         (
             CpuSnapshot {
                 total_percent,
@@ -215,7 +229,7 @@ impl SystemCollector {
         num_cores: usize,
         limit: usize,
     ) -> Vec<ProcessEntry> {
-        let mut new_ticks = HashMap::new();
+        self.next_proc_ticks.clear();
         let mut procs = Vec::new();
         let denom = total_cpu_delta.max(1) as f32;
         let cores = num_cores.max(1) as f32;
@@ -232,23 +246,17 @@ impl SystemCollector {
             let Ok(pid) = pid_str.parse::<i32>() else {
                 continue;
             };
-            let stat_path = entry.path().join("stat");
-            let Ok(stat) = fs::read_to_string(stat_path) else {
-                continue;
-            };
-            let Some((open, close)) = stat.find('(').zip(stat.rfind(')')) else {
-                continue;
-            };
-            let name = stat[open + 1..close].to_string();
-            let rest: Vec<&str> = stat[close + 2..].split_whitespace().collect();
-            if rest.len() < 22 {
+            self.proc_path_buf.clear();
+            let _ = write!(&mut self.proc_path_buf, "/proc/{pid}/stat");
+            if !read_file_into(&self.proc_path_buf, &mut self.proc_stat_buf) {
                 continue;
             }
-            let utime = rest[11].parse::<u64>().unwrap_or(0);
-            let stime = rest[12].parse::<u64>().unwrap_or(0);
-            let rss_pages = rest[21].parse::<u64>().unwrap_or(0);
-            let ticks = utime + stime;
-            new_ticks.insert(pid, ticks);
+            let Some((name_slice, utime, stime, rss_pages)) = parse_proc_stat(&self.proc_stat_buf)
+            else {
+                continue;
+            };
+            let ticks = utime.saturating_add(stime);
+            self.next_proc_ticks.insert(pid, ticks);
 
             let prev = self.prev_proc_ticks.get(&pid).copied().unwrap_or(ticks);
             let delta = ticks.saturating_sub(prev) as f32;
@@ -258,14 +266,14 @@ impl SystemCollector {
             if cpu_percent > 0.05 || mem_mb > 30.0 {
                 procs.push(ProcessEntry {
                     pid,
-                    name,
+                    name: name_slice.to_string(),
                     cpu_percent,
                     mem_mb,
                 });
             }
         }
 
-        self.prev_proc_ticks = new_ticks;
+        std::mem::swap(&mut self.prev_proc_ticks, &mut self.next_proc_ticks);
         procs.sort_by(|a, b| {
             b.cpu_percent
                 .partial_cmp(&a.cpu_percent)
@@ -319,19 +327,38 @@ fn cpu_percent(prev: CpuTimes, cur: CpuTimes) -> f32 {
     ((busy as f32 / dt as f32) * 100.0).clamp(0.0, 100.0)
 }
 
-fn read_cpu_freq_ghz() -> Option<f32> {
-    // Average across online cores' scaling_cur_freq (in kHz)
-    let mut sum_khz = 0u64;
-    let mut count = 0u64;
-    for i in 0..128 {
-        let p = format!("/sys/devices/system/cpu/cpu{i}/cpufreq/scaling_cur_freq");
-        let Ok(s) = fs::read_to_string(p) else {
-            if i == 0 {
-                break;
-            }
+fn discover_cpufreq_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") else {
+        return paths;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else {
             continue;
         };
-        if let Ok(khz) = s.trim().parse::<u64>() {
+        if let Some(rest) = s.strip_prefix("cpu") {
+            if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+                let p = entry.path().join("cpufreq/scaling_cur_freq");
+                if p.exists() {
+                    paths.push(p);
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths
+}
+
+fn read_cpu_freq_ghz(paths: &[PathBuf], buf: &mut String) -> Option<f32> {
+    // Average across discovered cores' scaling_cur_freq (in kHz)
+    let mut sum_khz = 0u64;
+    let mut count = 0u64;
+    for path in paths {
+        if !read_path_into(path, buf) {
+            continue;
+        }
+        if let Ok(khz) = buf.trim().parse::<u64>() {
             sum_khz += khz;
             count += 1;
         }
@@ -342,7 +369,35 @@ fn read_cpu_freq_ghz() -> Option<f32> {
     None
 }
 
-fn read_all_proc_cpu_ticks() -> HashMap<i32, u64> {
+fn read_file_into(path: &str, buf: &mut String) -> bool {
+    buf.clear();
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    file.read_to_string(buf).is_ok()
+}
+
+fn read_path_into(path: &PathBuf, buf: &mut String) -> bool {
+    buf.clear();
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    file.read_to_string(buf).is_ok()
+}
+
+fn parse_proc_stat(stat: &str) -> Option<(&str, u64, u64, u64)> {
+    let (open, close) = stat.find('(').zip(stat.rfind(')'))?;
+    let name = &stat[open + 1..close];
+    let rest = stat.get(close + 2..)?;
+    let mut fields = rest.split_whitespace();
+    let utime = fields.nth(11)?.parse::<u64>().unwrap_or(0);
+    let stime = fields.next()?.parse::<u64>().unwrap_or(0);
+    // Field 21 is 8 fields after stime (field 12): 13..=20 are 8 fields.
+    let rss_pages = fields.nth(8)?.parse::<u64>().unwrap_or(0);
+    Some((name, utime, stime, rss_pages))
+}
+
+fn read_all_proc_cpu_ticks(stat_buf: &mut String, path_buf: &mut String) -> HashMap<i32, u64> {
     let mut map = HashMap::new();
     let Ok(entries) = fs::read_dir("/proc") else {
         return map;
@@ -355,18 +410,36 @@ fn read_all_proc_cpu_ticks() -> HashMap<i32, u64> {
         else {
             continue;
         };
-        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+        path_buf.clear();
+        let _ = write!(path_buf, "/proc/{pid}/stat");
+        if !read_file_into(path_buf, stat_buf) {
             continue;
-        };
-        let Some(close) = stat.rfind(')') else {
-            continue;
-        };
-        let rest: Vec<&str> = stat[close + 2..].split_whitespace().collect();
-        if rest.len() >= 13 {
-            let u = rest[11].parse::<u64>().unwrap_or(0);
-            let s = rest[12].parse::<u64>().unwrap_or(0);
-            map.insert(pid, u + s);
+        }
+        if let Some((_, utime, stime, _)) = parse_proc_stat(stat_buf) {
+            map.insert(pid, utime.saturating_add(stime));
         }
     }
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_proc_stat_extracts_name_ticks_and_rss() {
+        let sample =
+            "42 (my proc (1)) S 1 42 42 0 -1 0 0 0 0 0 120 35 0 0 20 0 1 0 100 0 512 0 0\n";
+        let (name, utime, stime, rss) = parse_proc_stat(sample).expect("valid stat line");
+        assert_eq!(name, "my proc (1)");
+        assert_eq!(utime, 120);
+        assert_eq!(stime, 35);
+        assert_eq!(rss, 512);
+    }
+
+    #[test]
+    fn parse_proc_stat_rejects_truncated_line() {
+        assert!(parse_proc_stat("42 (short) S 1 2 3\n").is_none());
+        assert!(parse_proc_stat("42 (unclosed").is_none());
+    }
 }

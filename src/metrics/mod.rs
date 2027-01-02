@@ -8,7 +8,7 @@ pub mod system;
 use crate::config::ModulesConfig;
 use gpu::{GpuCollector, GpuSnapshot};
 use history::RingBuffer;
-use hwmon::{read_hwmon, HwmonSnapshot};
+use hwmon::{HwmonCollector, HwmonSnapshot};
 use network::{NetworkCollector, NetworkSnapshot};
 use std::collections::HashMap;
 use system::{CpuSnapshot, DiskSnapshot, HostInfo, MemorySnapshot, ProcessEntry, SystemCollector};
@@ -32,6 +32,7 @@ pub struct MetricsSnapshot {
 pub struct MetricsCollector {
     sys: SystemCollector,
     gpu: GpuCollector,
+    hwmon: HwmonCollector,
     net: NetworkCollector,
     cpu_hist: RingBuffer,
     gpu_hists: HashMap<String, RingBuffer>,
@@ -50,6 +51,7 @@ impl MetricsCollector {
         Self {
             sys: SystemCollector::new(),
             gpu: GpuCollector::new(),
+            hwmon: HwmonCollector::new(),
             net: NetworkCollector::new(),
             cpu_hist: RingBuffer::new(60),
             gpu_hists: HashMap::new(),
@@ -68,7 +70,13 @@ impl MetricsCollector {
         let gpus = self.gpu.sample(&modules.gpu_select);
         let memory = self.sys.sample_memory();
         let disks = self.sys.sample_disks(&modules.disk_mounts);
-        let hwmon = read_hwmon();
+        let hwmon = if modules.thermals_fans {
+            self.hwmon.sample()
+        } else if modules.cpu {
+            self.hwmon.sample_cpu_temp()
+        } else {
+            HwmonSnapshot::default()
+        };
         let network = self.net.sample(modules.net_interface.as_deref());
         let top_processes = if modules.top_processes {
             self.sys.sample_top_processes(

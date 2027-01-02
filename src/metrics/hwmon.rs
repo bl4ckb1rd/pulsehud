@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct TempSensor {
@@ -31,88 +31,174 @@ pub struct HwmonSnapshot {
     pub cpu_temp_c: Option<f32>,
 }
 
-pub fn read_hwmon() -> HwmonSnapshot {
-    let mut snap = HwmonSnapshot::default();
-    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else {
-        return snap;
-    };
+struct TempProbe {
+    chip: String,
+    label: String,
+    input_path: PathBuf,
+    is_cpu: bool,
+}
 
-    let mut dirs: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    dirs.sort();
+struct FanProbe {
+    chip: String,
+    label: String,
+    input_path: PathBuf,
+}
 
-    for dir in dirs {
-        let chip = read_trimmed(&dir.join("name")).unwrap_or_else(|| "unknown".into());
+struct UsbcProbe {
+    voltage_path: PathBuf,
+    current_path: PathBuf,
+}
 
-        // Temps: temp1_input .. temp16_input
-        for i in 1..=16 {
-            let input_path = dir.join(format!("temp{i}_input"));
-            if !input_path.exists() {
-                continue;
-            }
-            if let Some(raw) = read_i64(&input_path) {
-                let c = raw as f32 / 1000.0;
-                if c > 0.0 && c < 140.0 {
+pub struct HwmonCollector {
+    temps: Vec<TempProbe>,
+    fans: Vec<FanProbe>,
+    usbc: Vec<UsbcProbe>,
+    battery_dir: Option<PathBuf>,
+}
+
+impl Default for HwmonCollector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HwmonCollector {
+    pub fn new() -> Self {
+        let mut temps = Vec::new();
+        let mut fans = Vec::new();
+        let mut usbc = Vec::new();
+
+        if let Ok(entries) = fs::read_dir("/sys/class/hwmon") {
+            let mut dirs: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            dirs.sort();
+
+            for dir in dirs {
+                let chip = read_trimmed(&dir.join("name")).unwrap_or_else(|| "unknown".into());
+                let is_cpu = chip == "k10temp" || chip == "coretemp" || chip == "zenpower";
+
+                // Temps: temp1_input .. temp16_input
+                for i in 1..=16 {
+                    let input_path = dir.join(format!("temp{i}_input"));
+                    if !input_path.exists() {
+                        continue;
+                    }
                     let label = read_trimmed(&dir.join(format!("temp{i}_label")))
                         .unwrap_or_else(|| format!("temp{i}"));
-
-                    // Pick CPU package temp
-                    if snap.cpu_temp_c.is_none()
-                        && (chip == "k10temp" || chip == "coretemp" || chip == "zenpower")
-                    {
-                        snap.cpu_temp_c = Some(c);
-                    }
-
-                    snap.temps.push(TempSensor {
+                    temps.push(TempProbe {
                         chip: chip.clone(),
                         label,
+                        input_path,
+                        is_cpu,
+                    });
+                }
+
+                // Fans: fan1_input .. fan8_input
+                for i in 1..=8 {
+                    let input_path = dir.join(format!("fan{i}_input"));
+                    if !input_path.exists() {
+                        continue;
+                    }
+                    let label = read_trimmed(&dir.join(format!("fan{i}_label")))
+                        .unwrap_or_else(|| format!("Fan {i}"));
+                    fans.push(FanProbe {
+                        chip: chip.clone(),
+                        label,
+                        input_path,
+                    });
+                }
+
+                // USB-C PD wattage (ucsi_source_psy_*)
+                if chip.starts_with("ucsi_source_psy") {
+                    usbc.push(UsbcProbe {
+                        voltage_path: dir.join("in0_input"),
+                        current_path: dir.join("curr1_input"),
+                    });
+                }
+            }
+        }
+
+        // Drop dummy acpi_fan (often stuck at 0 RPM) when real hardware fans exist
+        if fans.iter().any(|f| f.chip != "acpi_fan") {
+            fans.retain(|f| f.chip != "acpi_fan");
+        }
+
+        let battery_dir = discover_battery_dir();
+
+        Self {
+            temps,
+            fans,
+            usbc,
+            battery_dir,
+        }
+    }
+
+    pub fn sample(&self) -> HwmonSnapshot {
+        let mut snap = HwmonSnapshot::default();
+
+        for probe in &self.temps {
+            if let Some(raw) = read_i64(&probe.input_path) {
+                let c = raw as f32 / 1000.0;
+                if c > 0.0 && c < 140.0 {
+                    if snap.cpu_temp_c.is_none() && probe.is_cpu {
+                        snap.cpu_temp_c = Some(c);
+                    }
+                    snap.temps.push(TempSensor {
+                        chip: probe.chip.clone(),
+                        label: probe.label.clone(),
                         celsius: c,
                     });
                 }
             }
         }
 
-        // Fans: fan1_input .. fan8_input
-        for i in 1..=8 {
-            let input_path = dir.join(format!("fan{i}_input"));
-            if !input_path.exists() {
-                continue;
-            }
-            if let Some(rpm) = read_i64(&input_path) {
+        for probe in &self.fans {
+            if let Some(rpm) = read_i64(&probe.input_path) {
                 if (0..30_000).contains(&rpm) {
-                    let label = read_trimmed(&dir.join(format!("fan{i}_label")))
-                        .unwrap_or_else(|| format!("Fan {i}"));
                     snap.fans.push(FanSensor {
-                        chip: chip.clone(),
-                        label,
+                        chip: probe.chip.clone(),
+                        label: probe.label.clone(),
                         rpm: rpm as u32,
                     });
                 }
             }
         }
 
-        // USB-C PD wattage (ucsi_source_psy_*)
-        if chip.starts_with("ucsi_source_psy") {
-            let mv = read_i64(&dir.join("in0_input")).unwrap_or(0);
-            let ma = read_i64(&dir.join("curr1_input")).unwrap_or(0);
+        for probe in &self.usbc {
+            let mv = read_i64(&probe.voltage_path).unwrap_or(0);
+            let ma = read_i64(&probe.current_path).unwrap_or(0);
             let w = (mv as f32 / 1000.0) * (ma as f32 / 1000.0);
             if w > 0.5 {
                 snap.usbc_watts = Some(snap.usbc_watts.map_or(w, |prev| prev.max(w)));
             }
         }
+
+        snap.battery = self.battery_dir.as_deref().and_then(read_battery_from_dir);
+        snap
     }
 
-    // Drop dummy acpi_fan (often stuck at 0 RPM) when real hardware fans exist
-    if snap.fans.iter().any(|f| f.chip != "acpi_fan") {
-        snap.fans.retain(|f| f.chip != "acpi_fan");
+    pub fn sample_cpu_temp(&self) -> HwmonSnapshot {
+        let mut snap = HwmonSnapshot::default();
+        for probe in &self.temps {
+            if !probe.is_cpu {
+                continue;
+            }
+            if let Some(raw) = read_i64(&probe.input_path) {
+                let c = raw as f32 / 1000.0;
+                if c > 0.0 && c < 140.0 {
+                    snap.cpu_temp_c = Some(c);
+                    break;
+                }
+            }
+        }
+        snap
     }
-
-    // Battery from /sys/class/power_supply/BAT*
-    snap.battery = read_battery();
-
-    snap
 }
 
-fn read_battery() -> Option<BatteryInfo> {
+pub fn read_hwmon() -> HwmonSnapshot {
+    HwmonCollector::new().sample()
+}
+
+fn discover_battery_dir() -> Option<PathBuf> {
     let entries = fs::read_dir("/sys/class/power_supply").ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -121,24 +207,27 @@ fn read_battery() -> Option<BatteryInfo> {
             continue;
         }
         let name = path.file_name()?.to_string_lossy();
-        if !name.starts_with("BAT") {
-            continue;
+        if name.starts_with("BAT") {
+            return Some(path);
         }
-        let capacity = read_i64(&path.join("capacity"))? as u8;
-        let status = read_trimmed(&path.join("status")).unwrap_or_else(|| "Unknown".into());
-        let power_uw = read_i64(&path.join("power_now")).or_else(|| {
-            let cur = read_i64(&path.join("current_now"))?;
-            let volt = read_i64(&path.join("voltage_now"))?;
-            Some((cur as i128 * volt as i128 / 1_000_000) as i64)
-        });
-        let power_watts = power_uw.map(|uw| (uw.abs() as f32) / 1_000_000.0);
-        return Some(BatteryInfo {
-            percent: capacity,
-            status,
-            power_watts,
-        });
     }
     None
+}
+
+fn read_battery_from_dir(path: &Path) -> Option<BatteryInfo> {
+    let capacity = read_i64(&path.join("capacity"))? as u8;
+    let status = read_trimmed(&path.join("status")).unwrap_or_else(|| "Unknown".into());
+    let power_uw = read_i64(&path.join("power_now")).or_else(|| {
+        let cur = read_i64(&path.join("current_now"))?;
+        let volt = read_i64(&path.join("voltage_now"))?;
+        Some((cur as i128 * volt as i128 / 1_000_000) as i64)
+    });
+    let power_watts = power_uw.map(|uw| (uw.abs() as f32) / 1_000_000.0);
+    Some(BatteryInfo {
+        percent: capacity,
+        status,
+        power_watts,
+    })
 }
 
 /// Curated compact list of the most useful temperatures for the HUD.
