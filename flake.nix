@@ -14,7 +14,7 @@
       packages = forAllSystems (pkgs: rec {
         pulsehud = pkgs.rustPlatform.buildRustPackage {
           pname = "pulsehud";
-          version = "0.2.0";
+          version = "0.3.0";
           src = self;
 
           cargoLock = {
