@@ -1,6 +1,6 @@
 # Maintainer: PulseHUD Contributors
 pkgname=pulsehud
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Lightweight pure-Rust Wayland layer-shell system monitor HUD with native KDE frosted blur"
 arch=('x86_64' 'aarch64')
