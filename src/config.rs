@@ -61,6 +61,8 @@ pub struct ThemeConfig {
     pub card_gap: f32,
     /// One of: "bars" (default) | "cli"
     pub bar_style: String,
+    /// Global text scale multiplier (clamped to 0.7..=1.8)
+    pub font_scale: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +81,8 @@ pub struct ModulesConfig {
     pub top_processes_count: usize,
     pub disk_mounts: Vec<String>,
     pub net_interface: Option<String>,
+    /// Optional custom card order (e.g. `["header", "cpu", "gpu", "memory_disks", "thermals_fans", "network", "top_processes"]`).
+    pub order: Vec<String>,
 }
 
 impl Default for WindowConfig {
@@ -122,6 +126,7 @@ impl Default for ThemeConfig {
             card_radius: 14.0,
             card_gap: 10.0,
             bar_style: "bars".into(),
+            font_scale: 1.0,
         }
     }
 }
@@ -141,6 +146,7 @@ impl Default for ModulesConfig {
             top_processes_count: 4,
             disk_mounts: vec!["/".into(), "/home".into()],
             net_interface: None,
+            order: Vec::new(),
         }
     }
 }
@@ -199,12 +205,19 @@ impl Config {
         } else {
             self.theme.bar_style = "bars".into();
         }
+        if !self.theme.font_scale.is_finite() {
+            self.theme.font_scale = 1.0;
+        }
+        self.theme.font_scale = self.theme.font_scale.clamp(0.7, 1.8);
         self.modules.top_processes_count = self.modules.top_processes_count.clamp(1, 20);
         if self.modules.gpu_select.len() > 16 {
             self.modules.gpu_select.truncate(16);
         }
         if self.modules.disk_mounts.len() > 16 {
             self.modules.disk_mounts.truncate(16);
+        }
+        if self.modules.order.len() > 16 {
+            self.modules.order.truncate(16);
         }
     }
 
@@ -283,8 +296,79 @@ impl ThemeConfig {
                 pill_bg: "#ffffff0a".into(),
                 ..Self::default()
             },
+            "tokyo_night" => Self {
+                card_bg: "#1a1b26cc".into(),
+                card_border: "#a9b1d624".into(),
+                track_bg: "#a9b1d618".into(),
+                pill_bg: "#a9b1d610".into(),
+                text_primary: "#c0caf5".into(),
+                text_muted: "#7aa2f7".into(),
+                accent_cpu: "#7dcfff".into(),
+                accent_gpu: "#bb9af7".into(),
+                accent_ram: "#9ece6a".into(),
+                accent_net_down: "#7aa2f7".into(),
+                accent_net_up: "#f7768e".into(),
+                warn: "#e0af68".into(),
+                crit: "#f7768e".into(),
+                ..Self::default()
+            },
+            "gruvbox" => Self {
+                card_bg: "#282828d1".into(),
+                card_border: "#ebdbb222".into(),
+                track_bg: "#ebdbb218".into(),
+                pill_bg: "#ebdbb210".into(),
+                text_primary: "#ebdbb2".into(),
+                text_muted: "#a89984".into(),
+                accent_cpu: "#83a598".into(),
+                accent_gpu: "#d3869b".into(),
+                accent_ram: "#b8bb26".into(),
+                accent_net_down: "#8ec07c".into(),
+                accent_net_up: "#fe8019".into(),
+                warn: "#fabd2f".into(),
+                crit: "#fb4934".into(),
+                ..Self::default()
+            },
+            "rose_pine" => Self {
+                card_bg: "#191724d1".into(),
+                card_border: "#e0def422".into(),
+                track_bg: "#e0def418".into(),
+                pill_bg: "#e0def410".into(),
+                text_primary: "#e0def4".into(),
+                text_muted: "#908caa".into(),
+                accent_cpu: "#9ccfd8".into(),
+                accent_gpu: "#c4a7e7".into(),
+                accent_ram: "#31748f".into(),
+                accent_net_down: "#9ccfd8".into(),
+                accent_net_up: "#ebbcba".into(),
+                warn: "#f6c177".into(),
+                crit: "#eb6f92".into(),
+                ..Self::default()
+            },
+            "dracula" => Self {
+                card_bg: "#282a36cc".into(),
+                card_border: "#f8f8f220".into(),
+                track_bg: "#f8f8f216".into(),
+                pill_bg: "#f8f8f20e".into(),
+                text_primary: "#f8f8f2".into(),
+                text_muted: "#94a3c8".into(),
+                accent_cpu: "#8be9fd".into(),
+                accent_gpu: "#bd93f9".into(),
+                accent_ram: "#50fa7b".into(),
+                accent_net_down: "#8be9fd".into(),
+                accent_net_up: "#ff79c6".into(),
+                warn: "#f1fa8c".into(),
+                crit: "#ff5555".into(),
+                ..Self::default()
+            },
             _ => Self::default(), // "obsidian"
         }
+    }
+
+    pub fn preset_preserving_style(&self, name: &str) -> Self {
+        let mut next = Self::preset(name);
+        next.bar_style = self.bar_style.clone();
+        next.font_scale = self.font_scale;
+        next
     }
 
     pub fn set_card_opacity(&mut self, alpha: u8) {
@@ -298,7 +382,16 @@ impl ThemeConfig {
 
     pub fn detected_preset_index(&self) -> Option<usize> {
         let rgb = &parse_hex_color(&self.card_bg)[..3];
-        let presets = ["obsidian", "nord", "catppuccin", "minimal"];
+        let presets = [
+            "obsidian",
+            "nord",
+            "catppuccin",
+            "minimal",
+            "tokyo_night",
+            "gruvbox",
+            "rose_pine",
+            "dracula",
+        ];
         presets.iter().position(|name| {
             let p = Self::preset(name);
             &parse_hex_color(&p.card_bg)[..3] == rgb
@@ -415,6 +508,8 @@ mod tests {
         cfg.theme.card_radius = f32::INFINITY;
         cfg.theme.card_gap = f32::NEG_INFINITY;
         cfg.theme.bar_style = "unknown".into();
+        cfg.theme.font_scale = f32::NAN;
+        cfg.modules.order = (0..32).map(|i| format!("c{i}")).collect();
         cfg.modules.top_processes_count = 99_999;
         cfg.modules.gpu_select = (0..32).map(|i| format!("gpu:{i}")).collect();
         cfg.modules.disk_mounts = (0..100).map(|i| format!("/mnt/{i}")).collect();
@@ -427,9 +522,11 @@ mod tests {
         assert_eq!(cfg.theme.card_radius, 14.0);
         assert_eq!(cfg.theme.card_gap, 10.0);
         assert_eq!(cfg.theme.bar_style, "bars");
+        assert_eq!(cfg.theme.font_scale, 1.0);
         assert_eq!(cfg.modules.top_processes_count, 20);
         assert_eq!(cfg.modules.gpu_select.len(), 16);
         assert_eq!(cfg.modules.disk_mounts.len(), 16);
+        assert_eq!(cfg.modules.order.len(), 16);
 
         cfg.theme.bar_style = "CLI".into();
         cfg.sanitize();

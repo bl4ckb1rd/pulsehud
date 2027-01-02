@@ -47,6 +47,7 @@ impl HudRenderer {
     }
 
     pub fn render(&mut self, cfg: &Config, snap: &MetricsSnapshot, scale: f32) -> RenderedFrame {
+        self.text.set_font_scale(cfg.theme.font_scale);
         let theme = Theme::from_config(&cfg.theme);
         let w = cfg.window.width as f32;
         let pad = 14.0_f32;
@@ -100,6 +101,32 @@ impl HudRenderer {
         if m.top_processes && !snap.top_processes.is_empty() {
             let h = 38.0 + (snap.top_processes.len() as f32) * 21.0 + 6.0;
             cards_layout.push((CardKind::TopProcesses, h));
+        }
+
+        if !m.order.is_empty() {
+            let mut ordered = Vec::with_capacity(cards_layout.len());
+            for key in &m.order {
+                let k = key.trim().to_ascii_lowercase();
+                for (i, &(kind, _)) in cards_layout.iter().enumerate() {
+                    if card_kind_key(kind) == k {
+                        ordered.push(i);
+                    }
+                }
+            }
+            let mut seen = vec![false; cards_layout.len()];
+            let mut next_layout = Vec::with_capacity(cards_layout.len());
+            for idx in ordered {
+                if !seen[idx] {
+                    seen[idx] = true;
+                    next_layout.push(cards_layout[idx]);
+                }
+            }
+            for (i, item) in cards_layout.into_iter().enumerate() {
+                if !seen[i] {
+                    next_layout.push(item);
+                }
+            }
+            cards_layout = next_layout;
         }
 
         let total_h: f32 = if cards_layout.is_empty() {
@@ -495,7 +522,7 @@ impl HudRenderer {
             pm,
             pad + 13.0,
             y + 11.0,
-            180.0,
+            145.0,
             "MEMORY & STORAGE",
             11.0,
             theme.text_muted,
@@ -504,6 +531,24 @@ impl HudRenderer {
             false,
             scale,
         );
+        let r_rate = snap.disk_io.read_bytes_per_sec;
+        let w_rate = snap.disk_io.write_bytes_per_sec;
+        if r_rate >= 1024.0 || w_rate >= 1024.0 {
+            let io_txt = format!("R {} · W {}", format_rate(r_rate), format_rate(w_rate));
+            self.text.draw(
+                pm,
+                pad + 130.0,
+                y + 11.0,
+                inner_w - 130.0,
+                &io_txt,
+                9.5,
+                theme.text_muted,
+                &theme.font_mono,
+                false,
+                true,
+                scale,
+            );
+        }
 
         let mut cy = y + 34.0;
         if cfg.modules.memory {
@@ -856,7 +901,16 @@ impl HudRenderer {
 
         draw_dot(pm, pad + 4.0, y + 19.0, 3.5, theme.accent_net_down, scale);
         let kind = if net.is_wifi { "WI-FI" } else { "ETH" };
-        let title = format!("{kind} · {}", net.interface);
+        let mut title = format!("{kind} · {}", net.interface);
+        if let Some(dbm) = net.signal_dbm {
+            title.push_str(&format!(" ({dbm} dBm)"));
+        } else if let Some(mbps) = net.link_speed_mbps {
+            if mbps >= 1000 {
+                title.push_str(&format!(" ({:.0}G)", mbps as f32 / 1000.0));
+            } else {
+                title.push_str(&format!(" ({mbps}M)"));
+            }
+        }
         self.text.draw(
             pm,
             pad + 13.0,
@@ -1021,6 +1075,18 @@ enum CardKind {
     ThermalsFans,
     Network,
     TopProcesses,
+}
+
+fn card_kind_key(kind: CardKind) -> &'static str {
+    match kind {
+        CardKind::Header => "header",
+        CardKind::Cpu => "cpu",
+        CardKind::Gpu(_) => "gpu",
+        CardKind::MemoryDisks => "memory_disks",
+        CardKind::ThermalsFans => "thermals_fans",
+        CardKind::Network => "network",
+        CardKind::TopProcesses => "top_processes",
+    }
 }
 
 /// Formats current local wall-clock time (`HH:MM`) and date (`Mon, 15 Dec`) via `localtime_r`.

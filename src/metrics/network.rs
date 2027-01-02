@@ -12,6 +12,8 @@ pub struct NetworkSnapshot {
     pub rx_bytes_per_sec: f64,
     pub tx_bytes_per_sec: f64,
     pub is_wifi: bool,
+    pub signal_dbm: Option<i32>,
+    pub link_speed_mbps: Option<u32>,
 }
 
 pub struct NetworkCollector {
@@ -54,6 +56,16 @@ impl NetworkCollector {
 
         let is_wifi = Path::new(&format!("/sys/class/net/{iface}/wireless")).exists();
         let ipv4 = get_ipv4_for_interface(&iface);
+        let signal_dbm = if is_wifi {
+            read_wifi_signal_dbm(&iface)
+        } else {
+            None
+        };
+        let link_speed_mbps = if !is_wifi {
+            read_link_speed_mbps(&iface)
+        } else {
+            None
+        };
 
         Some(NetworkSnapshot {
             interface: iface,
@@ -61,6 +73,8 @@ impl NetworkCollector {
             rx_bytes_per_sec: rx_rate,
             tx_bytes_per_sec: tx_rate,
             is_wifi,
+            signal_dbm,
+            link_speed_mbps,
         })
     }
 }
@@ -161,5 +175,46 @@ fn get_ipv4_for_interface(target: &str) -> Option<String> {
         }
         libc::freeifaddrs(ifap);
         result
+    }
+}
+
+fn read_wifi_signal_dbm(iface: &str) -> Option<i32> {
+    let content = fs::read_to_string("/proc/net/wireless").ok()?;
+    parse_wifi_signal_dbm(&content, iface)
+}
+
+fn parse_wifi_signal_dbm(content: &str, target: &str) -> Option<i32> {
+    for line in content.lines().skip(2) {
+        let (name_part, rest) = line.split_once(':')?;
+        if name_part.trim() != target {
+            continue;
+        }
+        // cols: status, link, level(dBm), noise
+        let level_tok = rest.split_whitespace().nth(2)?;
+        let clean = level_tok.trim_end_matches('.');
+        return clean.parse::<i32>().ok();
+    }
+    None
+}
+
+fn read_link_speed_mbps(iface: &str) -> Option<u32> {
+    let s = fs::read_to_string(format!("/sys/class/net/{iface}/speed")).ok()?;
+    let val = s.trim().parse::<i32>().ok()?;
+    if val > 0 {
+        Some(val as u32)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_wifi_signal_extracts_dbm() {
+        let sample = "Inter-| sta-|   Quality        |   Discarded packets\n face | tus | link level noise |  nwid\nwlp3s0: 0000   58.  -52.  -256        0      0      0      0      0        0\n";
+        assert_eq!(parse_wifi_signal_dbm(sample, "wlp3s0"), Some(-52));
+        assert_eq!(parse_wifi_signal_dbm(sample, "eth0"), None);
     }
 }

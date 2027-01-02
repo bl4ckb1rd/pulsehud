@@ -25,13 +25,18 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+static TOGGLE_VISIBILITY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
     SHUTDOWN_REQUESTED.store(true, Ordering::Relaxed);
 }
 
+extern "C" fn handle_toggle_signal(_sig: libc::c_int) {
+    TOGGLE_VISIBILITY.store(true, Ordering::Relaxed);
+}
+
 fn install_signal_handlers() {
-    // SAFETY: `handle_shutdown_signal` only performs an async-signal-safe atomic store.
+    // SAFETY: Both signal handlers only perform an async-signal-safe atomic store.
     unsafe {
         libc::signal(
             libc::SIGINT,
@@ -40,6 +45,10 @@ fn install_signal_handlers() {
         libc::signal(
             libc::SIGTERM,
             handle_shutdown_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGUSR1,
+            handle_toggle_signal as *const () as libc::sighandler_t,
         );
     }
 }
@@ -74,6 +83,7 @@ struct HudApp {
 
     surfaces: Vec<MonitorSurface>,
     cfg: Config,
+    visible: bool,
     exit: bool,
     needs_redraw: bool,
 }
@@ -394,6 +404,7 @@ pub fn run(
         blur_manager,
         surfaces: Vec::new(),
         cfg,
+        visible: true,
         exit: false,
         needs_redraw: false,
     };
@@ -440,6 +451,19 @@ pub fn run(
     let mut next_tick = Instant::now() + Duration::from_millis(app.cfg.window.refresh_ms.max(200));
 
     while !app.exit && !SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+        if TOGGLE_VISIBILITY.swap(false, Ordering::Relaxed) {
+            app.visible = !app.visible;
+            if app.visible {
+                app.sync_outputs(&qh);
+                app.needs_redraw = true;
+                next_tick = Instant::now();
+                eprintln!("[pulsehud] visibility: shown");
+            } else {
+                app.clear_surfaces();
+                let _ = conn.flush();
+                eprintln!("[pulsehud] visibility: hidden");
+            }
+        }
         event_queue.dispatch_pending(&mut app)?;
         let _ = conn.flush();
 

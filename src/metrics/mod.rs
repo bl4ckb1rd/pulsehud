@@ -11,7 +11,10 @@ use history::RingBuffer;
 use hwmon::{read_hwmon, HwmonSnapshot};
 use network::{NetworkCollector, NetworkSnapshot};
 use std::collections::HashMap;
-use system::{CpuSnapshot, DiskSnapshot, HostInfo, MemorySnapshot, ProcessEntry, SystemCollector};
+use system::{
+    CpuSnapshot, DiskIoSnapshot, DiskSnapshot, HostInfo, MemorySnapshot, ProcessEntry,
+    SystemCollector,
+};
 
 #[derive(Debug, Clone)]
 pub struct MetricsSnapshot {
@@ -20,6 +23,7 @@ pub struct MetricsSnapshot {
     pub gpus: Vec<GpuSnapshot>,
     pub memory: MemorySnapshot,
     pub disks: Vec<DiskSnapshot>,
+    pub disk_io: DiskIoSnapshot,
     pub hwmon: HwmonSnapshot,
     pub network: Option<NetworkSnapshot>,
     pub top_processes: Vec<ProcessEntry>,
@@ -68,6 +72,7 @@ impl MetricsCollector {
         let gpus = self.gpu.sample(&modules.gpu_select);
         let memory = self.sys.sample_memory();
         let disks = self.sys.sample_disks(&modules.disk_mounts);
+        let disk_io = self.sys.sample_disk_io();
         let hwmon = read_hwmon();
         let network = self.net.sample(modules.net_interface.as_deref());
         let top_processes = if modules.top_processes {
@@ -109,6 +114,7 @@ impl MetricsCollector {
             gpus,
             memory,
             disks,
+            disk_io,
             hwmon,
             network,
             top_processes,

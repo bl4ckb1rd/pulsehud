@@ -1,7 +1,7 @@
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, Tray};
-use pulsehud::config::{Config, ThemeConfig};
+use pulsehud::config::Config;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
@@ -161,12 +161,25 @@ impl Tray for PulseTray {
             .unwrap_or(1);
 
         // Theme preset radio selection
-        let theme_keys = ["obsidian", "nord", "catppuccin", "minimal"];
+        let theme_keys = [
+            "obsidian",
+            "nord",
+            "catppuccin",
+            "minimal",
+            "tokyo_night",
+            "gruvbox",
+            "rose_pine",
+            "dracula",
+        ];
         let theme_labels = [
             "Obsidian Glass",
             "Nord Frost",
             "Catppuccin Mocha",
             "Minimal Clear",
+            "Tokyo Night",
+            "Gruvbox Dark",
+            "Rosé Pine",
+            "Dracula",
         ];
         let cur_theme_idx = cfg.theme.detected_preset_index().unwrap_or(usize::MAX);
 
@@ -398,9 +411,7 @@ impl Tray for PulseTray {
                             select: Box::new(move |this: &mut Self, idx| {
                                 if let Some(&key) = theme_keys.get(idx) {
                                     this.mutate(|c| {
-                                        let bar_style = c.theme.bar_style.clone();
-                                        c.theme = ThemeConfig::preset(key);
-                                        c.theme.bar_style = bar_style;
+                                        c.theme = c.theme.preset_preserving_style(key);
                                     });
                                 }
                             }),

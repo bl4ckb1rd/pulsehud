@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs;
+use std::time::Instant;
 
 #[derive(Debug, Clone)]
 pub struct CpuSnapshot {
@@ -22,6 +23,12 @@ pub struct DiskSnapshot {
     pub mount: String,
     pub used_bytes: u64,
     pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiskIoSnapshot {
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +57,8 @@ pub struct SystemCollector {
     prev_total: CpuTimes,
     prev_cores: Vec<CpuTimes>,
     prev_proc_ticks: HashMap<i32, u64>,
+    prev_disk_sectors: (u64, u64),
+    prev_disk_time: Instant,
     hostname: String,
     kernel: String,
     page_size: u64,
@@ -73,14 +82,33 @@ impl SystemCollector {
         // SAFETY: `sysconf(_SC_PAGESIZE)` is a thread-safe POSIX query with no pointer arguments.
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE).max(4096) as u64 };
         let prev_proc_ticks = read_all_proc_cpu_ticks();
+        let prev_disk_sectors = read_proc_diskstats_sectors();
+        let prev_disk_time = Instant::now();
 
         Self {
             prev_total,
             prev_cores,
             prev_proc_ticks,
+            prev_disk_sectors,
+            prev_disk_time,
             hostname,
             kernel,
             page_size,
+        }
+    }
+
+    pub fn sample_disk_io(&mut self) -> DiskIoSnapshot {
+        let now = Instant::now();
+        let dt = (now - self.prev_disk_time).as_secs_f64().max(0.05);
+        let cur = read_proc_diskstats_sectors();
+        let read_bytes_per_sec = cur.0.saturating_sub(self.prev_disk_sectors.0) as f64 * 512.0 / dt;
+        let write_bytes_per_sec =
+            cur.1.saturating_sub(self.prev_disk_sectors.1) as f64 * 512.0 / dt;
+        self.prev_disk_sectors = cur;
+        self.prev_disk_time = now;
+        DiskIoSnapshot {
+            read_bytes_per_sec,
+            write_bytes_per_sec,
         }
     }
 
@@ -369,4 +397,52 @@ fn read_all_proc_cpu_ticks() -> HashMap<i32, u64> {
         }
     }
     map
+}
+
+fn read_proc_diskstats_sectors() -> (u64, u64) {
+    let Ok(content) = fs::read_to_string("/proc/diskstats") else {
+        return (0, 0);
+    };
+    parse_diskstats_sectors(&content)
+}
+
+fn is_physical_disk(name: &str) -> bool {
+    if name.starts_with("nvme") {
+        // Whole device is e.g. "nvme0n1", partition has "p1" suffix.
+        name.contains('n') && !name.rsplit('n').next().unwrap_or("").contains('p')
+    } else if name.starts_with("mmcblk") {
+        !name.contains('p')
+    } else if name.starts_with("sd") || name.starts_with("vd") {
+        name.bytes().all(|b| b.is_ascii_alphabetic())
+    } else {
+        false
+    }
+}
+
+fn parse_diskstats_sectors(content: &str) -> (u64, u64) {
+    let mut read_sectors = 0_u64;
+    let mut write_sectors = 0_u64;
+    for line in content.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 10 && is_physical_disk(cols[2]) {
+            read_sectors = read_sectors.saturating_add(cols[5].parse::<u64>().unwrap_or(0));
+            write_sectors = write_sectors.saturating_add(cols[9].parse::<u64>().unwrap_or(0));
+        }
+    }
+    (read_sectors, write_sectors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_diskstats_sums_whole_disks_only() {
+        let sample = "\
+ 259       0 nvme0n1 100 0 2000 0 50 0 1000 0 0 0 0\n\
+ 259       1 nvme0n1p1 100 0 2000 0 50 0 1000 0 0 0 0\n\
+   8       0 sda 20 0 500 0 10 0 250 0 0 0 0\n\
+   8       1 sda1 20 0 500 0 10 0 250 0 0 0 0\n";
+        assert_eq!(parse_diskstats_sectors(sample), (2500, 1250));
+    }
 }

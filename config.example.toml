@@ -39,6 +39,7 @@ font_mono = "JetBrains Mono"
 card_radius = 14.0
 card_gap = 10.0
 bar_style = "bars" # bars | cli
+font_scale = 1.0 # 0.7..=1.8
 
 [modules]
 header = true
@@ -53,5 +54,7 @@ network = true
 top_processes = true
 top_processes_count = 4
 disk_mounts = ["/", "/home"]
+# Optional custom card order (empty = default order)
+# order = ["header", "cpu", "gpu", "memory_disks", "thermals_fans", "network", "top_processes"]
 # Leave commented to auto-detect active default-route interface
 # net_interface = "wlp194s0"
